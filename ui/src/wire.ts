@@ -178,6 +178,7 @@ type Results = {
 	"spaces.releaseStarter": null;
 	"spaces.rename": Space;
 	"spaces.leave": null;
+	"spaces.leave_phone": null;
 	"spaces.pair_phone": SealedPairing;
 	/** The Space's member list and the signed records behind it; null on an ungrouped desk. */
 	"spaces.members": SpaceMembersAnswer | null;

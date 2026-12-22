@@ -138,13 +138,6 @@ impl Admission {
         Some(permit)
     }
 
-    pub(super) fn connected(&self) -> std::collections::HashSet<String> {
-        lock(&self.connections)
-            .iter()
-            .filter_map(|c| c.device.clone())
-            .collect()
-    }
-
     #[cfg(test)]
     pub fn counts(&self) -> (usize, usize) {
         let connections = lock(&self.connections);
@@ -329,22 +322,6 @@ mod tests {
         drop(replacement);
         drop(pending);
         assert_eq!(admission.counts(), (0, 0));
-    }
-
-    #[tokio::test]
-    async fn presence_tracks_authenticated_seats_only() {
-        let admission = Arc::new(Admission::default());
-        let direct = admission
-            .accept("127.0.0.1".parse().unwrap(), Instant::now())
-            .await;
-        assert!(admission.connected().is_empty());
-        assert!(direct.authenticate("phone"));
-        let other = admission.seat("phone").unwrap();
-        assert_eq!(admission.connected().len(), 1);
-        drop(direct);
-        assert!(admission.connected().contains("phone"));
-        drop(other);
-        assert!(admission.connected().is_empty());
     }
 
     #[tokio::test]

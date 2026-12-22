@@ -15,12 +15,13 @@ const OVERFLOW: &str = ".hotline-tool-output";
 const NO_FOLDER: &str = "That desk could not open your folder there.";
 
 /// What an operation runs under: the binding with the asking desk, the
-/// asking teammate's id for this desk, and whether the person allowed it
-/// on a card (the setting was Ask every time) or the setting let it through.
+/// asking teammate's id for this desk, and what let it through: the
+/// person's answer to its card, their time for this teammate, or the
+/// setting.
 struct Held {
     binding: Binding,
     id: String,
-    carded: bool,
+    permit: work::Permit,
 }
 
 struct Pending<'a> {
@@ -64,13 +65,13 @@ impl ProjectChannel {
     /// Whether what the operation started under still stands: the same
     /// binding, and a setting that still lets it run. Never allow ends
     /// everything. Ask every time lets run only what the person allowed on
-    /// a card, so work the setting let through while it said Always allow
+    /// a card, once or for a time, so work the setting let through while it said Always allow
     /// does not start once it says Ask.
     fn holds(&self, desk: &str, who: &str, held: &Held) -> Result<bool, String> {
         Ok(self.current(desk, who)? == held.binding
             && match self.work_mode(desk) {
                 DeskMode::Always => true,
-                DeskMode::Ask => held.carded,
+                DeskMode::Ask => held.permit != work::Permit::Setting,
                 DeskMode::Never => false,
             })
     }
@@ -204,7 +205,8 @@ impl ProjectChannel {
         let mut held = Held {
             binding,
             id: work,
-            carded: false,
+            // Decided below: until then nothing of the person's covers it.
+            permit: work::Permit::Setting,
         };
         let journal = Journal::open(&self.remote.root)?;
         // Nothing is written for an ask the person has not allowed, so
@@ -213,7 +215,7 @@ impl ProjectChannel {
         if journal.known(id)? {
             return Err(hands::journal::RECORDED.into());
         }
-        held.carded = self
+        held.permit = self
             .permit(
                 desk,
                 who,
@@ -249,6 +251,10 @@ impl ProjectChannel {
         if pending.window.expired()
             || pending.stop.is_cancelled()
             || !self.holds(desk, who, &held)?
+            // Ended, or run out, between being let through and here. One
+            // that has started may finish after its time is over.
+            || (held.permit == work::Permit::Allowance
+                && !lock(&self.remote.access).work.allows(&held.id, reach))
         {
             journal.finish(id, "cancelled")?;
             return Err(DENIED.into());

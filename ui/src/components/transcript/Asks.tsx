@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { askKey, deskAskKey, useAnswer } from "../../answering";
+import { deskAskKey, useAnswer } from "../../answering";
+import { useCardDesk } from "../../cardDesk";
 import type {
 	ExchangePauseStatus,
 	HumanActionStatus,
@@ -11,12 +12,11 @@ import type {
 } from "../../generated/contract";
 import type { AvatarRead } from "../../avatars";
 import { Avatar } from "../../ui/Avatar";
-import { answerCard, dmOf } from "../../tape";
-import { wire } from "../../wire";
+import { answerCard } from "../../tape";
 import { askedFor } from "../PasskeyArm";
 
 /** The teammate a card is from, by face and name. */
-export type Asker = { id: string; name: string; hash?: string | undefined };
+export type Asker = { id: string; name: string; hash?: string | undefined; read?: AvatarRead | undefined };
 
 /**
  * Any ask once it is settled, a permission, a sign-in, a question: one quiet
@@ -55,10 +55,11 @@ export function Permission({
 	who: Asker;
 }) {
 	const chosen = chosenOption(event);
-	const { answering, failure, answer: send } = useAnswer(askKey(event), event.decision !== undefined);
+	const { on, keyOf } = useCardDesk();
+	const { answering, failure, answer: send } = useAnswer(keyOf(event), event.decision !== undefined);
 
 	const answer = (optionId: string) => {
-		send(() => answerCard(thread, { kind: "permission", requestId: event.requestId, optionId }));
+		send(() => answerCard(thread, { kind: "permission", requestId: event.requestId, optionId }, on));
 	};
 
 	// One teammate's ask of another is answered from the Needs you line by
@@ -68,7 +69,7 @@ export function Permission({
 	return (
 		<div className="ask-card">
 			<p className="ask-head">
-				<Avatar id={who.id} name={who.name} size={18} hash={who.hash} />
+				<Avatar id={who.id} name={who.name} size={18} hash={who.hash} read={who.read} />
 				<span className="line-label">
 					<b>{who.name}</b> wants to run
 				</span>
@@ -233,13 +234,13 @@ export type AskFace = { hash?: string | undefined; read?: AvatarRead | undefined
  */
 export function TeammateAskCard({
 	deskId,
-	personaId,
+	thread,
 	event,
 	desk,
 	faces,
 }: {
 	deskId: string;
-	personaId: string;
+	thread: ThreadId;
 	event: Extract<TranscriptEvent, { kind: "permission" }>;
 	desk?: string | undefined;
 	faces?: { from?: AskFace | undefined; to?: AskFace | undefined } | undefined;
@@ -251,7 +252,7 @@ export function TeammateAskCard({
 	const shown = titles.slice(0, TITLES_SHOWN);
 	const more = count - shown.length;
 	const answer = (optionId: string) => {
-		send(() => answerCard(dmOf(personaId), { kind: "permission", requestId: event.requestId, optionId }, deskId));
+		send(() => answerCard(thread, { kind: "permission", requestId: event.requestId, optionId }, deskId));
 	};
 	const why = [asking?.body ?? "", count > 1 ? `Allow lets in all ${count}.` : ""].filter((said) => said !== "").join(" ");
 	return (
@@ -337,11 +338,12 @@ export function HumanAction({
 }) {
 	const [noting, setNoting] = useState(false);
 	const [note, setNote] = useState("");
-	const { answering, failure, answer: send } = useAnswer(askKey(event), event.status !== "pending");
+	const { on, keyOf } = useCardDesk();
+	const { answering, failure, answer: send } = useAnswer(keyOf(event), event.status !== "pending");
 
 	const answer = (status: HumanAnswer) => {
 		const trimmed = note.trim();
-		send(() => answerCard(thread, { kind: "human", actionId: event.actionId, status, ...(trimmed ? { note: trimmed } : {}) }));
+		send(() => answerCard(thread, { kind: "human", actionId: event.actionId, status, ...(trimmed ? { note: trimmed } : {}) }, on));
 	};
 
 	if (event.status !== "pending") {
@@ -353,7 +355,7 @@ export function HumanAction({
 	return (
 		<div className="card card-live mt-3">
 			<p className="eyebrow mb-1.5 needs-you-head">
-				<Avatar id={who.id} name={who.name} size={18} hash={who.hash} />
+				<Avatar id={who.id} name={who.name} size={18} hash={who.hash} read={who.read} />
 				<span>
 					Needs you · <b>{who.name}</b>
 				</span>
@@ -424,7 +426,8 @@ const PASSKEY_AFTERLIFE: Record<Exclude<PasskeyAskStatus, "pending">, string> = 
  * decided card folds to its outcome on one line.
  */
 export function PasskeyAskCard({ personaId, event, teammate }: { personaId: string; event: Extract<TranscriptEvent, { kind: "passkey_ask" }>; teammate: string }) {
-	const { answering, failure: refusal, answer: send } = useAnswer(askKey(event), event.status !== "pending");
+	const { wire, keyOf } = useCardDesk();
+	const { answering, failure: refusal, answer: send } = useAnswer(keyOf(event), event.status !== "pending");
 	const who = askedFor(event);
 	const site = event.rpName !== undefined ? `${event.rpName} (${event.rpId})` : event.rpId;
 	const asks = `${site} asks to make a passkey${who !== null ? ` for ${who}` : ""}.`;
@@ -479,8 +482,9 @@ export function ExchangePaused({
 	event: Extract<TranscriptEvent, { kind: "exchange_paused" }>;
 	ownerName: string;
 }) {
+	const { wire, keyOf } = useCardDesk();
 	const { answering, failure: refusal, answer: send } = useAnswer(
-		askKey(event),
+		keyOf(event),
 		event.status !== "pending",
 		() => "Could not update this exchange. Try again.",
 	);
@@ -522,7 +526,8 @@ export function ExchangePaused({
  * teammates' messages without them.
  */
 export function QuietPaused({ personaId, ownerName, event }: { personaId: string; event: Extract<TranscriptEvent, { kind: "quiet_paused" }>; ownerName: string }) {
-	const { answering, failure: refusal, answer: send } = useAnswer(askKey(event), event.status !== "pending", () => "Could not update this pause. Try again.");
+	const { wire, keyOf } = useCardDesk();
+	const { answering, failure: refusal, answer: send } = useAnswer(keyOf(event), event.status !== "pending", () => "Could not update this pause. Try again.");
 
 	if (event.status !== "pending") {
 		return <p className="rule-line rule-line-plain">{event.status === "stopped" ? `Stopped. Write to ${ownerName} to start again.` : "Kept going"}</p>;

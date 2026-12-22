@@ -20,6 +20,7 @@ import { Composer, isDown } from "./Composer";
 import { PillRow } from "./NamePill";
 import { Starters, untouched } from "./Starters";
 import { StatusRow } from "./StatusPill";
+import type { DeskAsk } from "../deskAsks";
 import { useNeedsYou } from "./NeedsYou";
 import { reactionQuote, Transcript, type ReactTarget, type ReplyTarget, type ThreadRef } from "./Transcript";
 
@@ -70,6 +71,7 @@ export function Conversation({
 	onOpenThread,
 	onOpenThreadList,
 	onOpenInboxItem,
+	onOpenAsk,
 	onOpenWork,
 	workOpen,
 	dock,
@@ -101,6 +103,8 @@ export function Conversation({
 	onOpenThreadList(): void;
 	/** Opens one inbox item on the menu's inbox page. */
 	onOpenInboxItem(itemId: string): void;
+	/** Opens the conversation another teammate's waiting card is in (Needs you). */
+	onOpenAsk?: ((ask: DeskAsk) => void) | undefined;
 	/** Opens a turn's path and steps, a page of the menu; see Transcript's `onOpenWork`. */
 	onOpenWork(blockId: string | null): void;
 	/** Which turn's path is open in the menu, if any. */
@@ -251,7 +255,7 @@ export function Conversation({
 	const desk = useActiveDesk();
 	const elsewhere = useBackgroundRosters();
 	const rosters = useMemo(() => (desk === null ? elsewhere : { ...elsewhere, [desk.id]: roster }), [desk, elsewhere, roster]);
-	const needs = useNeedsYou({ personaId, ownerName: persona.name, ownerHash: persona.avatar?.hash, events, rosters, people, askRows, onOpenScreen: openScreen });
+	const needs = useNeedsYou({ personaId, ownerName: persona.name, ownerHash: persona.avatar?.hash, events, rosters, people, askRows, onOpenScreen: openScreen, onOpenAsk });
 	/* The inbox pane's Ask a follow-up quotes its topic here; its Go to the card opens that card above the message box. */
 	const paneAt = fromPane?.at;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: each ask from the pane is acted on once, when it is made.

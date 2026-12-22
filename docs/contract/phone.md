@@ -107,12 +107,33 @@ the Space, including a desk added later, with no pairing on that desk.
   removed from the Space saves the verified pins together with the denial.
 - The phone reads; it signs and forwards nothing. `spaces.remove`,
   `spaces.set_comms` and `spaces.leave` are refused on its seat.
+- The one change it may ask for is its own leaving. A desktop of the Space
+  says `spaceLeave` in the hello of a phone the Space holds and takes
+  `spaces.leave_phone {id}`: it signs the removal of the key the phone's
+  channel proved, answers, then ends what that key opens. A server cannot
+  sign one and does not say it. When no desktop takes it, the person may
+  force it: the phone drops the Space, keeps what puts it back, and asks
+  again whenever it is in front until a desktop takes it or every one of
+  them refuses its key.
 - The desk serves at most 64 desks and 1,024 records, which are the
   phone's own limits. The desk gives removals of admitted keys and their
   admissions priority over unrelated removals. If either part does not
   fit, or the member lost its sponsor, `retired` also names the identity
   by id, key and kind. At most 1,024 such rows can be sent, one per
   admission. They can only take access away.
+- No served record is one of the settings the Space keeps (its name, the
+  person's name, the accent and the rest): a server signs some of them, and
+  an older phone app refuses a whole list holding a record a server signed
+  for anything but its own leaving, so it would never learn of another desk.
+- A phone paired with a desk before that desk joined a Space needs no new
+  scan. The Space the desk names in its answer is only a reason to check its
+  list: with a root held, the list must pass under it and name the desk;
+  with none, the desk must be a desktop and the list must admit both it and
+  the phone's own key. The phone then saves the Space on that desk alone and
+  adds the others by greeting each. Until then the claim takes no turn in
+  that Space's reads. Residual risk: a desk the person paired as owner could
+  sign a Space of its own and have the phone dial the desks it lists; they
+  must still prove their listed keys.
 - Every served record carries its id as `ext.id`, and each `log` entry's
   `id` names a served record. The id is the SHA-256 of the record's signed
   bytes and is not signed itself.

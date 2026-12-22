@@ -2,7 +2,7 @@ import { WorkConsent } from "./WorkConsent";
 import { visibleWords } from "./deskWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allDesks, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "../desks";
-import type { DeskMode, DeskOperation, DeskOutcome, DeskWork } from "../generated/contract";
+import type { DeskAllowance, DeskAnswered, DeskMode, DeskOperation, DeskOutcome, DeskWork } from "../generated/contract";
 import type { Connection, Wire } from "../wire";
 import { clockTime, shortDate } from "./settings/format";
 import { ReadSheet, SheetEntry } from "./settings/ReadSheet";
@@ -49,6 +49,12 @@ function keep(deskId: string, mode: DeskMode): void {
 }
 
 const modeName = (mode: DeskMode) => MODES.find((one) => one.id === mode)?.name ?? mode;
+
+/** Until when one teammate may work on a desk with no card, how far, and who said so. */
+function allowedWords(one: DeskAllowance): string {
+	const day = new Date(one.until).toDateString() === new Date().toDateString() ? "" : `${shortDate(one.until)}, `;
+	return `Allowed ${one.reach === "workspace" ? "in its own folder" : "anywhere"} until ${day}${clockTime(one.until)} by ${visibleWords(one.by)}`;
+}
 
 /** Who last chose a desk's setting and when, as the desk recorded it, in a sentence; nothing until someone has. */
 function changedWords(setting: DeskWork | null): string | undefined {
@@ -172,13 +178,25 @@ export function DeskWorkRow({ deskId, on, name, kind, state, open = true, onNote
 			ticket.current++;
 		};
 	}, [live, read]);
-	const choose = async (mode: DeskMode) => {
+	/* A card answered from any window or phone may give a teammate time here, and time runs out. */
+	useEffect(() => {
+		if (!live || on === null || !open) return;
+		return wireFor(on).subscribe<DeskAnswered>({ view: "deskAnswers" }, { snapshot: () => void read(), event: () => {}, refused: () => {} });
+	}, [live, on, open, read]);
+	const nextEnd = data?.allowed?.[0]?.until;
+	useEffect(() => {
+		if (nextEnd === undefined || !live) return;
+		const timer = setTimeout(() => void read(), Math.max(0, nextEnd - Date.now()) + 1000);
+		return () => clearTimeout(timer);
+	}, [nextEnd, live, read]);
+	const choose = (mode: DeskMode) => change({ mode });
+	const change = async (params: { mode: DeskMode } | { end: string }) => {
 		setConfirming(false);
 		if (busy || on === null || !live || !wireFor(on).can(DESK_WORK)) return;
 		setBusy(true);
 		try {
 			const current = ++ticket.current;
-			const next = await wireFor(on).command("desks.work", { mode });
+			const next = await wireFor(on).command("desks.work", params);
 			if (current !== ticket.current) return;
 			setData(next);
 			setKnown(next.mode);
@@ -226,6 +244,11 @@ export function DeskWorkRow({ deskId, on, name, kind, state, open = true, onNote
 						<input type="radio" className="radio" name={`desk-work-${deskId}`} checked={data.mode === one.id} disabled={busy} onChange={() => pick(one.id)} />
 						<RowText title={one.name} detail={one.says} whole />
 					</label>
+				))}
+				{data.allowed?.map((one) => (
+					<Row key={one.id} title={`${visibleWords(one.name)} on ${visibleWords(one.deskName)}`} detail={allowedWords(one)}>
+						<TextKey disabled={busy} label={`End ${visibleWords(one.name)}’s time on ${name}`} onClick={() => void change({ end: one.id })}>End</TextKey>
+					</Row>
 				))}
 				{problem && <Footnote tone="danger">{problem}</Footnote>}
 			</div>

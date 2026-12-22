@@ -629,9 +629,14 @@ fn working_on_another_desk_is_set_and_answered_only_by_the_persons_own_seats() {
         Some(DeskMode::Never),
     ]
     .into_iter()
-    .map(|mode| Command::DesksWork { mode })
+    .map(|mode| Command::DesksWork { mode, end: None })
     .collect();
-    for answer in [DeskAnswer::Deny, DeskAnswer::Once, DeskAnswer::Always] {
+    for answer in [
+        DeskAnswer::Deny,
+        DeskAnswer::Once,
+        DeskAnswer::Day1,
+        DeskAnswer::Always,
+    ] {
         commands.push(Command::DesksAnswer {
             ask: "x".into(),
             answer,

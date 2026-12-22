@@ -22,6 +22,9 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const DENIED: &str = "This phone is not linked to this Space.";
+/// How long the answer to a leaving phone has to reach it before what it
+/// holds here ends.
+const ANSWER_FIRST: Duration = Duration::from_millis(500);
 
 const AT_A_DESKTOP: &str = "A server cannot do this. Use a desktop of this Space.";
 const NOT_A_MEMBER: &str = "That is not a member of this Space.";
@@ -133,7 +136,7 @@ impl Remote {
 
     /// Whether this desk is a desktop of its Space's list: only such a desk
     /// admits, removes, converts, or operates another member.
-    fn desktop_member(&self) -> bool {
+    pub(crate) fn desktop_member(&self) -> bool {
         self.served.is_none()
             && self
                 .noise_key()
@@ -298,6 +301,10 @@ impl Remote {
     /// The copy is never more than a phone takes, which refuses a longer
     /// answer whole (`docs/contract/phone.md`): at most [`SERVED_DESKS`]
     /// desk rows and [`SERVED_RECORDS`] records, chosen by [`served`].
+    /// The settings the Space keeps are left out: a server signs some of
+    /// them, and an older phone app refuses a whole list holding a record a
+    /// server signed for anything but its own leaving, so it would never
+    /// learn of another desk. Nothing reads a setting's value from here.
     pub(crate) fn space_members_served(&self) -> Option<SpaceMembersAnswer> {
         let space = crate::spaces::current(&self.agents().ok()?.log)?;
         let list = self.space_list().ok()?;
@@ -311,6 +318,9 @@ impl Remote {
             .collect();
         let mut records = Vec::with_capacity(answer.records.len());
         for record in std::mem::take(&mut answer.records) {
+            if list::space_setting(&record).is_some() {
+                continue;
+            }
             records.push((list::record_id(&record)?, record));
         }
         let (kept, retired) = served(records, &standing);
@@ -540,42 +550,55 @@ impl Remote {
     /// in `members_changed`. Safe to call again, and called for every key
     /// a change to the list removed, however this desk came by the change.
     pub(crate) fn revoke_member_key(&self, key: &str) {
-        {
-            let mut s = lock(&self.state);
-            let mut saved = s.saved.clone();
-            let ends = |grant: &Grant| {
-                grant.device.public_key.as_deref() == Some(key)
-                    || grant.member.as_deref() == Some(key)
-            };
-            let mut ended: Vec<String> = saved
-                .all_grants()
-                .chain(saved.unconfirmed.iter().map(|(grant, _)| grant))
-                .filter(|grant| ends(grant))
-                .map(|grant| grant.device.id.clone())
-                .collect();
-            ended.push(member_device(key));
-            // Authority closes first, whether or not the file is written.
-            for id in &ended {
-                if let Some(cancel) = s.devices.remove(id) {
-                    cancel.cancel();
-                }
+        // Authority closes first, whether or not the file is written.
+        let ended = self.end_member_key(key, |sessions| {
+            for session in sessions {
+                session.cancel();
             }
-            saved.grants.retain(|grant| !ends(grant));
-            saved.relay_grants.retain(|grant| !ends(grant));
-            saved.unconfirmed.retain(|(grant, _)| !ends(grant));
-            saved.member_push.remove(key);
-            // No older admission may pair it again by itself.
-            saved.space_phone_revoked.insert(key.to_owned());
-            let result = self.save(&saved);
-            s.saved = saved;
-            if let Err(error) = result {
-                // As a failed revoke: nothing serves under a grant that
-                // would be back after a restart.
-                s.cancel.cancel();
-                s.endpoints.clear();
-                s.error = Some(error);
-            }
+        });
+        if let Err(error) = ended {
+            self.stop_serving(error);
         }
+    }
+
+    /// As a failed revoke: nothing serves under a grant that would be back
+    /// after a restart.
+    fn stop_serving(&self, error: String) {
+        let mut s = lock(&self.state);
+        s.cancel.cancel();
+        s.endpoints.clear();
+        s.error = Some(error);
+    }
+
+    /// Ends what a member's key opened here and saves that it did. `close`
+    /// is handed its open sessions before the save.
+    fn end_member_key(
+        &self,
+        key: &str,
+        close: impl FnOnce(Vec<CancellationToken>),
+    ) -> Result<(), String> {
+        let mut s = lock(&self.state);
+        let mut saved = s.saved.clone();
+        let ends = |grant: &Grant| {
+            grant.device.public_key.as_deref() == Some(key) || grant.member.as_deref() == Some(key)
+        };
+        let mut ended: Vec<String> = saved
+            .all_grants()
+            .chain(saved.unconfirmed.iter().map(|(grant, _)| grant))
+            .filter(|grant| ends(grant))
+            .map(|grant| grant.device.id.clone())
+            .collect();
+        ended.push(member_device(key));
+        close(ended.iter().filter_map(|id| s.devices.remove(id)).collect());
+        saved.grants.retain(|grant| !ends(grant));
+        saved.relay_grants.retain(|grant| !ends(grant));
+        saved.unconfirmed.retain(|(grant, _)| !ends(grant));
+        saved.member_push.remove(key);
+        // No older admission may pair it again by itself.
+        saved.space_phone_revoked.insert(key.to_owned());
+        let result = self.save(&saved);
+        s.saved = saved;
+        result
     }
 
     /// A key the list admits afresh is no longer held refused at this
@@ -816,6 +839,46 @@ impl Phone {
             })
     }
 
+    /// `spaces.leave_phone`: this phone leaves the Space, signed for by this
+    /// desktop. The key is the one the channel proved. The removal and the
+    /// end of its pairings are saved before the answer; only the sessions
+    /// it has open wait a moment, so that the answer reaches the phone.
+    pub(crate) fn leave_space(&self, id: &str) -> Result<(), String> {
+        if self.remote.served.is_some() {
+            return Err(AT_A_DESKTOP.into());
+        }
+        if self.kind != Some(PairKind::Phone) || !self.owns_work() {
+            return Err(DENIED.into());
+        }
+        if crate::spaces::stored(&self.remote.agents()?.log)?.is_none_or(|space| space.id != id) {
+            return Err(SPACE_CHANGED.into());
+        }
+        let key = &self.work_owner.as_ref().ok_or(DENIED)?.key;
+        let change = self.remote.phone_left(key)?;
+        let mut open = Vec::new();
+        let ended = self.remote.end_member_key(key, |sessions| open = sessions);
+        let unsaved = ended.clone().err();
+        let (remote, key) = (self.remote.clone(), key.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(ANSWER_FIRST).await;
+            for session in open {
+                session.cancel();
+            }
+            if let Some(error) = unsaved {
+                remote.stop_serving(error);
+            }
+            // Admitted again meanwhile, it is that admission's to tell.
+            if remote.member(&key).is_none() {
+                remote.members_changed(&change);
+            }
+        });
+        ended.map_err(|error| {
+            format!(
+                "Left the Space, but this desk could not save that the pairings the Space made here ended ({error}). It stops serving until Hotline restarts, and refuses them after."
+            )
+        })
+    }
+
     fn work_setter(&self) -> Result<String, String> {
         if !self.owns_work() {
             return Err(DENIED.into());
@@ -836,11 +899,15 @@ impl Phone {
     }
 
     /// `desks.work` from this owner's seat: the setting, read or set, the
-    /// change recorded under this seat's name.
+    /// change recorded under this seat's name, and a teammate's time ended.
     pub(crate) fn desk_work(
         &self,
         mode: Option<crate::contract::DeskMode>,
+        end: Option<&str>,
     ) -> Result<crate::contract::DeskWork, String> {
+        if let Some(end) = end {
+            self.remote.end_allowed(end, Some(self))?;
+        }
         self.remote
             .desk_work_as(mode, &self.work_setter()?, Some(self))
     }

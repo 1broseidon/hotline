@@ -596,6 +596,17 @@ test("Recent changes opens in a sheet on who did what to whom, with the key unde
 	await act(async () => root.unmount());
 });
 
+test("a phone that left by itself is said to have left, whichever desktop signed it", async () => {
+	const list = dfamMembers();
+	const phone = list.log.find((entry) => entry.subject.key === KEYS.phone)!;
+	members = { ...list, log: [{ ...phone, id: "left", ts: Date.now(), type: "remove", left: true }, ...list.log] };
+	const { root, group, press, act } = await desksPage();
+	await press(document.querySelector('section[aria-label="Advanced"] button'));
+	const line = () => rowOf(group("History")!, "Recent Space changes")!.querySelector(".set-row-detail")?.textContent;
+	expect(line()).toStartWith("George's iPhone left · ");
+	await act(async () => root.unmount());
+});
+
 test("member changes and key codes stay in Advanced", async () => {
 	const page = await desksPage();
 	expect(page.container.textContent).not.toContain("was added to DFAM");
@@ -710,7 +721,7 @@ test("in a Space with another desk, Space shows remote work under each desk, and
 });
 
 test("a phone paired with this desk and in the Space is one row, with a single Remove from Space action", async () => {
-	remoteStatus = { enabled: true, host: "all", endpoint: null, endpoints: [], addresses: [], error: null, relay: null, publicUrl: null, connectedDeviceIds: ["pixel"], devices: [
+	remoteStatus = { enabled: true, host: "all", endpoint: null, endpoints: [], addresses: [], error: null, relay: null, publicUrl: null, devices: [
 		{ id: "iphone", name: "George's iPhone", role: "owner", pairedAt: Date.now(), publicKey: KEYS.phone, kind: "phone" },
 		{ id: "pixel", name: "Pixel", role: "companion", pairedAt: Date.now(), publicKey: "pixel-key", kind: "phone" },
 		// The same id under another key is another phone: only the key the Space admitted is that member.
@@ -720,18 +731,14 @@ test("a phone paired with this desk and in the Space is one row, with a single R
 	members = { ...list, devices: [...list.devices, { id: "ipad", key: "ipad-key", name: "iPad mini", kind: "phone" }] };
 	const { container, root, group, press, button, sent, act } = await desksPage();
 	const phones = group("Phones")!;
-	// At rest the group is only phones, and every one has a state, a name and one line under it.
+	// At rest the group is only phones by name: whether an app is open this minute is not said.
 	const rows = [...phones.querySelectorAll(".set-row")];
 	expect(rows.map((row) => row.querySelector(".set-row-name")?.textContent)).toEqual(["George's iPhone", "Pixel", "Impostor", "iPad mini"]);
 	for (const row of rows) {
-		expect(row.querySelector(".set-glyph")).not.toBeNull();
-		expect(row.querySelector(".set-row-detail")?.textContent).toBeTruthy();
+		expect(row.querySelector(".set-device")).not.toBeNull();
+		expect(row.querySelector(".set-glyph")).toBeNull();
+		expect(row.querySelector(".set-row-detail")).toBeNull();
 	}
-	expect(rowOf(phones, "Pixel")!.querySelector(".set-row-detail")?.textContent).toBe("Connected");
-	expect(rowOf(phones, "George's iPhone")!.querySelector(".set-row-detail")?.textContent).toBe("Offline");
-	// In the Space but not paired here: the quiet ring, and the row says so.
-	expect(rowOf(phones, "iPad mini")!.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("off");
-	expect(rowOf(phones, "iPad mini")!.querySelector(".set-row-detail")?.textContent).toBe("Not linked to this desk");
 	expect(phones.querySelector(".set-group-count")).toBeNull();
 	// The rows count the desks and phones, so the page's head repeats no count of them.
 	expect(container.querySelector(".set-meta")).toBeNull();
@@ -739,6 +746,7 @@ test("a phone paired with this desk and in the Space is one row, with a single R
 	// in the Space and paired here, removed from the Space.
 	for (const row of rows) expect(row.tagName).toBe("BUTTON");
 	await press(rowOf(phones, "Pixel"));
+	expect(container.querySelector(".set-meta")?.textContent).toBe("Phone");
 	expect(group("Remove Pixel")!.querySelector('button[aria-label^="Remove Pixel from"]')).toBeNull();
 	expect(button("Remove", group("Remove Pixel")!)).toBeDefined();
 	await press(container.querySelector(".set-back"));

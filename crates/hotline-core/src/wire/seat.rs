@@ -444,6 +444,14 @@ impl Seat {
                 capabilities.push("spaceChatMove");
             }
             capabilities.push(SPACE_MEMBERS_PUSH);
+            if self == Seat::PhoneOwner
+                && parts
+                    .remote
+                    .upgrade()
+                    .is_some_and(|remote| remote.desktop_member())
+            {
+                capabilities.push(SPACE_LEAVE);
+            }
         }
         // Only where these settings are the Space's: the desk is in a
         // Space's list now. A seat from another device keeps it only while
@@ -544,6 +552,9 @@ pub(super) const DESK_DISCOVERY: &str = "deskDiscovery";
 pub(super) const SPACE_MEMBERS: &str = "spaceMembers";
 /// The capability of a seat that may subscribe to `ViewName::SpaceMembers`.
 pub(super) const SPACE_MEMBERS_PUSH: &str = "spaceMembersPush";
+/// The capability of the Space's own phone at a desktop that can sign its
+/// leaving (`spaces.leave_phone`).
+pub(super) const SPACE_LEAVE: &str = "spaceLeave";
 /// The capability of a seat whose desk keeps `SpaceSetting`'s settings for
 /// its Space: `settings.update` and `spaces.rename` there change them for
 /// every desk of the Space. A desk that does not say it keeps them as its
@@ -555,7 +566,7 @@ pub(super) const SPACE_SETTINGS: &str = "spaceSettings";
 /// (`Phone::owns_work`, rechecked at each hello): what it would answer or
 /// change is the Space's, and its grant alone is not proof of that.
 pub(super) fn owner_of_the_space(capability: &str) -> bool {
-    [DESK_TAGS, DESK_WORK, DESK_ASKS, SPACE_SETTINGS].contains(&capability)
+    [DESK_TAGS, DESK_WORK, DESK_ASKS, SPACE_SETTINGS, SPACE_LEAVE].contains(&capability)
 }
 
 /// What a seat that may not set "Teammates on other desks can work here"
@@ -629,6 +640,7 @@ pub(super) fn new_in_053(command: &Command) -> bool {
             | Command::SpacesShareTool { .. }
             | Command::SpacesRename { .. }
             | Command::SpacesLeave { .. }
+            | Command::SpacesLeavePhone { .. }
             | Command::SpacesPairPhone { .. }
             | Command::SpacesRemove { .. }
             | Command::SpacesSetComms { .. }

@@ -370,6 +370,39 @@ async fn the_card_and_recent_activity_say_its_own_folder_and_a_request_without_r
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_time_allowed_in_its_own_folder_lets_nothing_reach_past_it() {
+    let t = Trial::walled().await;
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    let ls = t.call("ls", json!({}));
+    let asked = {
+        let (tools, ls) = (tools.clone(), ls.clone());
+        tokio::spawn(async move { tools.desk(&ls).await })
+    };
+    t.answer(&t.card().await.id, DeskAnswer::Day1).unwrap();
+    assert!(asked.await.unwrap().is_ok());
+    assert!(tools.desk(&ls).await.is_ok());
+    assert_eq!(t.cards(), []);
+    // The same teammate, now said to have Whole machine, is asked about.
+    let call = crate::hands::Call::new("ls", &json!({})).unwrap();
+    let rpc = call.rpc(&Uuid::new_v4().to_string(), Some(Reach::Machine));
+    let params = json!({"target":id_of(&t.studio),"teammate":"bob","turn":Uuid::new_v4().to_string(),"request":rpc});
+    let links = t.home.room.links();
+    let studio = id_of(&t.studio);
+    let wide = tokio::spawn(async move { links.call(&studio, "federation.mcp", params).await });
+    let card = t.card().await;
+    assert_eq!(card.reach, Reach::Machine);
+    // Denied, it loses the time it had too.
+    t.answer(&card.id, DeskAnswer::Deny).unwrap();
+    assert!(!format!("{:?}", wide.await.unwrap()).contains("\"output\""));
+    assert_eq!(
+        t.studio.remote.desk_work(None, "Studio").unwrap().allowed,
+        []
+    );
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_desk_too_old_to_read_reach_is_sent_nothing_for_a_walled_teammate() {
     let t = Trial::walled().await;
     t.allow(DeskMode::Always);

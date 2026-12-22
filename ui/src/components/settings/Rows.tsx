@@ -33,13 +33,13 @@ export type DeviceKind = "desktop" | "server" | "phone";
 
 const DEVICE_GLYPHS = { desktop: ComputerIcon, server: DesksIcon, phone: MobileIcon };
 
-/** A desktop, a server or a phone: its glyph on a small tile, its state a dot on the tile's corner. */
-export function DeviceMark({ kind, state, label }: { kind: DeviceKind; state: GlyphState; label?: string | undefined }) {
+/** A desktop, a server or a phone: its glyph on a small tile, its state, when it has one to say, a dot on the tile's corner. */
+export function DeviceMark({ kind, state, label }: { kind: DeviceKind; state?: GlyphState | undefined; label?: string | undefined }) {
 	const Drawn = DEVICE_GLYPHS[kind];
 	return (
 		<span className="set-device">
 			<Drawn />
-			<span className="set-glyph" data-state={state} role="img" aria-label={label ?? GLYPH_WORDS[state]} />
+			{state && <span className="set-glyph" data-state={state} role="img" aria-label={label ?? GLYPH_WORDS[state]} />}
 		</span>
 	);
 }

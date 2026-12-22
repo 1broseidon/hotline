@@ -148,6 +148,29 @@ pub struct DeskWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub at: Option<i64>,
+    /// The teammates a card let work here for a time that is not over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<DeskAllowance>>", optional)]
+    pub allowed: Vec<DeskAllowance>,
+}
+
+/// One teammate on another desk, let work on this one for a time while the
+/// setting says Ask every time. Kept in memory: a restart asks again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct DeskAllowance {
+    pub id: String,
+    pub desk_id: String,
+    pub persona_id: String,
+    pub name: String,
+    pub desk_name: String,
+    pub reach: crate::Reach,
+    /// When it ends, in ms.
+    pub until: i64,
+    /// The window, phone or desktop that gave it, by the name this desk
+    /// knows it by.
+    pub by: String,
 }
 
 /// Where a page of Recent activity starts: the last row of the page
@@ -200,6 +223,13 @@ pub enum DeskAnswer {
     Deny,
     /// Runs the one operation the card shows. The next asks again.
     Once,
+    /// Runs what this teammate has waiting, and lets this teammate alone
+    /// work on this desk without a card for so long: within its own folder
+    /// if the card said so, else anywhere the card said ([`DeskAllowance`]).
+    Minutes15,
+    Hour1,
+    Hours8,
+    Day1,
     /// Sets this desk to Always allow and runs what waits: every teammate
     /// on every other desk of the Space then works here without a card.
     /// Any of the person's seats may give it.

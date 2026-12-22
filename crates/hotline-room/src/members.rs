@@ -361,7 +361,7 @@ fn shaped(record: &SpaceMemberRecord, space: &str) -> bool {
 const SEQ_MAX: u64 = 9_007_199_254_740_991;
 
 /// The Space setting a record sets, if it is one.
-fn space_setting(record: &SpaceMemberRecord) -> Option<SpaceSetting> {
+pub fn space_setting(record: &SpaceMemberRecord) -> Option<SpaceSetting> {
     (record.record_type == SpaceMemberType::Setting)
         .then(|| SpaceSetting::named(&record.subject.id))
         .flatten()
@@ -721,6 +721,8 @@ impl Members {
                     subject,
                     on: (record.record_type == SpaceMemberType::Setting)
                         .then(|| record.ext.get("on") == Some(&Value::Bool(true))),
+                    left: record.record_type == SpaceMemberType::Remove
+                        && record.ext.get("left") == Some(&Value::Bool(true)),
                 }
             })
             .collect()

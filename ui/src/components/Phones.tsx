@@ -49,12 +49,6 @@ function phoneKey({ paired, member }: PhoneRow): string {
 	return paired ? JSON.stringify(["paired", paired.id, paired.publicKey]) : `member:${member?.key}`;
 }
 
-/** Where a phone stands, as this desk can tell: connected now, paired and waiting, or offline. */
-function presenceOf(device: RemoteDevice | undefined, status: RemoteAccess["status"]): "Connected" | "Paired" | "Offline" {
-	if (device?.publicKey && status?.enabled && status.connectedDeviceIds?.includes(device.id)) return "Connected";
-	return device?.publicKey && status?.enabled && !status.error && !status.connectedDeviceIds ? "Paired" : "Offline";
-}
-
 /** The phones as the page lists them: each once, the ones paired with this desk first. */
 export function phoneRows(devices: readonly RemoteDevice[], inSpace: readonly SpaceDevice[]): PhoneRow[] {
 	const paired = devices.filter((device) => device.kind !== "desktop").sort((a, b) => Number(!b.publicKey) - Number(!a.publicKey));
@@ -129,19 +123,21 @@ export function Phones({ remote, space, members, onOpen }: { remote: RemoteAcces
 
 	const inSpace = members?.phones ?? [];
 	const rows = phoneRows(status?.devices ?? [], inSpace);
-	/* One signal a row, and the way to its page, where it is taken away. */
+	/* A phone's name and the way to its page, where it is taken away. Whether
+	   its app is open this minute is nothing to act on, so no row says it; only
+	   a phone that must be linked again has a state. */
 	const phoneRow = (row: PhoneRow): ReactNode => {
 		const { paired: device, member } = row;
 		const name = device?.name ?? member?.name ?? "";
-		const presence = presenceOf(device, status);
+		const stale = device !== undefined && !device.publicKey;
 		return (
 			<OpenRow
 				key={phoneKey(row)}
-				glyph={<DeviceMark kind="phone" state={presence === "Connected" ? "on" : device && !device.publicKey ? "warn" : "off"} label={presence} />}
+				glyph={<DeviceMark kind="phone" state={stale ? "warn" : undefined} label={stale ? "Needs re-pair" : undefined} />}
 				title={name}
 				label={`Settings for ${name}`}
-				detail={device ? (device.publicKey ? presence : "Needs re-pair · link it again") : "Not linked to this desk"}
-				tone={device && !device.publicKey ? "warn" : undefined}
+				detail={stale ? "Needs re-pair · link it again" : undefined}
+				tone={stale ? "warn" : undefined}
 				onOpen={() => onOpen(phoneKey(row))}
 			/>
 		);
@@ -236,7 +232,7 @@ export function Phones({ remote, space, members, onOpen }: { remote: RemoteAcces
 }
 
 /**
- * A phone's own page: where it stands and when it was added, and the one
+ * A phone's own page: when it was added and what it opens, and the one
  * way it leaves, as its own last group. A phone in the Space leaves the
  * Space; one paired only with this desk stops reaching it. When it is gone
  * the page goes back to the list.
@@ -252,7 +248,6 @@ export function PhoneDetail({ id, remote, members, back, onBack }: { id: string;
 	if (row === undefined) return null;
 	const { paired: device, member } = row;
 	const name = device?.name ?? member?.name ?? "";
-	const presence = presenceOf(device, status);
 	const removal = member && members?.asking(member);
 	const revoke = (one: RemoteDevice) =>
 		void run("Couldn't revoke the phone", async () => {
@@ -261,7 +256,7 @@ export function PhoneDetail({ id, remote, members, back, onBack }: { id: string;
 		});
 	return (
 		<SettingsPage title={name} back={{ label: back, onBack }}
-			meta={<>Phone · <span data-tone={presence === "Connected" ? "accent" : "off"}>{presence}</span></>}>
+			meta="Phone">
 			<Group label="About this phone">
 				{device && <Row title="Added"><Value>{shortDate(Number(device.pairedAt))}</Value></Row>}
 				{device && !device.publicKey && <Row title="Needs re-pair" detail="Link it again" tone="warn" />}

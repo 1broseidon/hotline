@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useAnswer } from "../answering";
 import { LOCAL_DESK } from "../desks";
-import { answeredWords, answerWork, type WorkAsk } from "../deskWork";
+import { ALLOW_CHOICES, ALLOW_FOR, answeredWords, answerWork, type WorkAsk } from "../deskWork";
 import type { DeskAnswer, DeskAsk } from "../generated/contract";
+import { ChevronDownIcon } from "../icons";
+import { MenuButton } from "../ui/Menu";
 import { WorkConsent } from "./WorkConsent";
 import { visibleWords } from "./deskWords";
 import { computerWord } from "./settings/format";
@@ -44,7 +46,7 @@ function reachWords(reach: DeskAsk["reach"] | undefined, desk: string, here: boo
 }
 
 /**
- * Everything Allow once lets run, as the teammate sent it: a command's
+ * Everything Once lets run, as the teammate sent it: a command's
  * lines after its prompt; a read's or a listing's path; a search's
  * pattern and where it looks; a write's or an edit's path, then what it
  * takes out and what it puts in.
@@ -106,10 +108,11 @@ function AskLines({ rows }: { rows: Line[] }) {
  * the person. It names the teammate and its desk as the asked desk knows
  * them, says in a quiet second line whether the work stays in the
  * teammate's own folder or may reach anywhere on the desk, and shows what
- * would run as it was sent. Deny refuses what waits. Allow once runs the
- * one thing shown. Always allow is the desk's own setting, changed to
- * Always allow: from then on any teammate in the Space works there with no
- * card. Every window and phone of the person's shows the same card, and
+ * would run as it was sent. Allow for lets this teammate alone work there
+ * with no card for a time, 15 minutes unless its menu says otherwise, or
+ * runs the one thing shown with Once. Always is the desk's own setting,
+ * changed to Always allow: from then on any teammate in the Space works
+ * there with no card. Deny refuses what waits. Every window and phone of the person's shows the same card, and
  * the first answer wins: on the others the card says, for a moment, who
  * answered it and how, with no keys.
  */
@@ -147,15 +150,26 @@ export function WorkAskCard({ ask: { on, ask, key, answered }, desk }: { ask: Wo
 				}} />
 			) : (
 				<div className="card-actions">
+					<span className="split-key">
+						<button type="button" disabled={answering} className="control btn" onClick={() => send(ALLOW_FOR)}>
+							Allow for 15m
+						</button>
+						<MenuButton
+							className="control btn"
+							label="Allow for how long"
+							align="start"
+							disabled={answering}
+							entries={ALLOW_CHOICES.map((one) => ({ kind: "item", id: one.answer, text: one.name, onSelect: () => send(one.answer) }))}
+						>
+							<ChevronDownIcon />
+						</MenuButton>
+					</span>
+					{ask.scope && <button type="button" disabled={answering} className="control btn" onClick={() => setConfirming(key)}>
+						Always
+					</button>}
 					<button type="button" disabled={answering} className="control btn" onClick={() => send("deny")}>
 						Deny
 					</button>
-					<button type="button" disabled={answering} className="control btn" onClick={() => send("once")}>
-						Allow once
-					</button>
-					{ask.scope && <button type="button" disabled={answering} className="control btn" onClick={() => setConfirming(key)}>
-						Always allow
-					</button>}
 				</div>
 			)}
 			{failure !== null && (

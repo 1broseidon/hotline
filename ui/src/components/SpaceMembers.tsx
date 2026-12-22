@@ -293,7 +293,7 @@ export function SpaceMembers({ list, desks, links, main, advanced, newServer }: 
 		const own = entry.signer === entry.subject.id;
 		if (entry.type === "setting" && entry.subject.id === "space-relay-v1") return `${who} changed the Relay`;
 		if (entry.type === "setting") return `${who} changed cross-desk communications`;
-		if (entry.type === "remove") return own ? `${what} left${passive ? ` ${space}` : ""}` : passive ? `${what} was removed from ${space} by ${who}` : `${who} removed ${what}`;
+		if (entry.type === "remove") return own || entry.left ? `${what} left${passive ? ` ${space}` : ""}` : passive ? `${what} was removed from ${space} by ${who}` : `${who} removed ${what}`;
 		if (own) return `${what} created ${space}`;
 		return passive ? `${what} was added to ${space} by ${who}` : `${who} added ${what}`;
 	};

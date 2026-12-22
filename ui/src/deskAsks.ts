@@ -1,30 +1,34 @@
 import { spaceDesks } from "./spaces";
-import { useEffect, useState } from "react";
-import { deskAskKey, settleAnswer } from "./answering";
-import type { TranscriptEvent } from "./generated/contract";
-import { wireFor } from "./desks";
+import { useEffect, useRef, useState } from "react";
+import { askKey, deskAskKey, settleAnswer } from "./answering";
+import { type Ask, waits } from "./components/transcript/AskCard";
+import type { ThreadId, ThreadSummary, TranscriptEvent } from "./generated/contract";
+import { activeDeskId, wireFor } from "./desks";
 import { dmOf, watchThread } from "./tape";
 import type { RosterEntry } from "./wire";
 
 /**
- * The asks between teammates waiting on the person, from every desk the
- * window shows (task-577): what the Needs you line by the message box
- * offers in every conversation, whichever teammate is open. Only a card one
- * teammate's ask of another raised moves here (`collab:`); every other card
- * stays in its own conversation.
+ * Every card waiting on the person, from every desk the window shows: what
+ * the Needs you line by the message box offers in every conversation,
+ * whichever teammate is open, so nobody goes from computer to computer to
+ * answer them.
  *
  * Nothing loads every tape: a desk's roster already says which teammates
  * have a card waiting (`RosterEntry.waiting`, the rail's amber), and only
- * those conversations are read, through the stores their panes share.
+ * those are read, through the stores their panes share: the conversation,
+ * and the threads the desk lists as waiting.
  */
 
 export type PermissionCard = Extract<TranscriptEvent, { kind: "permission" }>;
 
-/** One waiting ask: the desk and the conversation whose card it is, and the card. */
-export type DeskAsk = { deskId: string; personaId: string; event: PermissionCard; key: string };
+/** One waiting card: the desk, the teammate and the thread it is in, and the card. */
+export type DeskAsk = { deskId: string; personaId: string; thread: ThreadId; event: Ask; key: string };
 
-/** A conversation to look in: a teammate on a desk. */
-export type AskSource = { deskId: string; personaId: string };
+/** Whose cards to look for: a teammate on a desk, and what its roster row said last, so its threads are listed again when that moves. */
+export type AskSource = { deskId: string; personaId: string; row?: RosterEntry };
+
+/** What a thread holds now. */
+type Read = { deskId: string; personaId: string; thread: ThreadId; events: readonly TranscriptEvent[] };
 
 /** Whether a card is one teammate's ask of another. */
 export function isTeammateAsk(event: TranscriptEvent): event is PermissionCard {
@@ -42,7 +46,7 @@ const FULL_SEAT = "agentSwitch";
  * each connection opens. A companion's seat is held to eight subscriptions
  * (`wire/subscribe.rs`) and a ninth is refused, maybe the open
  * conversation's own tape, so the line reads no other conversation there:
- * on such a desk it offers only the asks in conversations the window has
+ * on such a desk it offers only the cards in conversations the window has
  * open anyway, and the rail's amber still says who else waits. A desk that
  * has not answered the hello yet counts as a companion's until it does.
  * `capability` asks the same of another word a hello grants.
@@ -67,24 +71,25 @@ export function useFullSeats(deskIds: readonly string[], capability: string = FU
 
 const NO_DESKS: ReadonlySet<string> = new Set();
 
-/** The teammates whose conversation has a card waiting, on each desk. */
+/** The teammates with a card waiting, on each desk. */
 export function waitingSources(rosters: Readonly<Record<string, readonly RosterEntry[]>>): AskSource[] {
 	return Object.entries(rosters).flatMap(([deskId, roster]) =>
-		roster.filter((entry) => entry.waiting).map((entry) => ({ deskId, personaId: entry.persona.id })),
+		roster.filter((entry) => entry.waiting).map((entry) => ({ deskId, personaId: entry.persona.id, row: entry })),
 	);
 }
 
 /**
- * The asks still waiting in these conversations, oldest first. A card is
- * one desk's: the same id on two desks is two cards.
+ * The cards still waiting in these threads, oldest first. A card is one
+ * desk's: the same id on two desks is two cards.
  */
-export function teammateAsks(read: readonly (AskSource & { events: readonly TranscriptEvent[] })[]): DeskAsk[] {
+export function waitingCards(read: readonly Read[], now: number = Date.now()): DeskAsk[] {
 	const found = new Map<string, DeskAsk>();
-	for (const { deskId, personaId, events } of read) {
+	for (const { deskId, personaId, thread, events } of read) {
 		for (const event of events) {
-			if (!isTeammateAsk(event) || event.decision !== undefined) continue;
-			const key = `${deskId}\u0000${event.id}`;
-			found.set(key, { deskId, personaId, event, key });
+			if (!waits(event, now)) continue;
+			// A teammate's ask of another is on both their tapes when both are on this desk: one card.
+			const key = isTeammateAsk(event) ? `${deskId}\u0000${event.id}` : `${deskId}\u0000${thread.kind}:${thread.key}\u0000${event.id}`;
+			found.set(key, { deskId, personaId, thread, event, key });
 		}
 	}
 	return [...found.values()].sort((a, b) => a.event.ts - b.event.ts || (a.key < b.key ? -1 : 1));
@@ -96,37 +101,93 @@ function same(a: readonly DeskAsk[], b: readonly DeskAsk[]): boolean {
 	return a.length === b.length && a.every((one, at) => one.key === b[at]?.key && one.event === b[at]?.event);
 }
 
+/** What in a teammate's row says its threads may have moved: a turn in one starting or ending, or a card landing. */
+function threadsSign(row: RosterEntry | undefined): string {
+	if (row === undefined) return "";
+	return [row.session.state, ...(row.sides ?? []).map((side) => `${side.sideId}:${side.working}`), ...(row.workingJobs ?? []), ...(row.workingCalls ?? [])].join(",");
+}
+
 /**
- * The waiting asks in `sources`' conversations, kept as their tapes move. A
- * card the tape shows decided frees whatever answer was out for it, whether
+ * The cards waiting on `sources`' teammates, kept as their tapes move. A
+ * teammate the roster says is waiting has its threads listed too, since the
+ * card may be in one of them; they are listed again when its row moves and
+ * when a card in one of them is settled, as the next may be in another. A
+ * card a tape shows settled frees whatever answer was out for it, whether
  * or not it is drawn anywhere, so a card raised again with the same id is
  * never stuck answering.
  */
 export function useDeskAsks(sources: readonly AskSource[]): DeskAsk[] {
-	const wanted = [...new Set(sources.map((one) => `${one.deskId}\u0000${one.personaId}`))].sort().join("\n");
+	const wanted = [...new Set(sources.map((one) => [one.deskId, one.personaId, one.row === undefined ? "" : "waiting"].join("\u0000")))].sort().join("\n");
+	const signs = sources.map((one) => `${one.deskId}/${one.personaId}:${threadsSign(one.row)}`).sort().join("\n");
 	const [asks, setAsks] = useState<DeskAsk[]>(NONE);
+	const relist = useRef<() => void>(() => {});
 	useEffect(() => {
 		if (wanted === "") {
 			setAsks(NONE);
 			return;
 		}
-		const watched: (AskSource & { events(): readonly TranscriptEvent[]; stop(): void })[] = [];
+		const watched = new Map<string, Omit<Read, "events"> & { events(): readonly TranscriptEvent[]; stop(): void }>();
+		let ended = false;
+		let known: DeskAsk[] = NONE;
 		const read = () => {
-			const tapes = watched.map((one) => ({ deskId: one.deskId, personaId: one.personaId, events: one.events() }));
+			if (ended) return;
+			const tapes = [...watched.values()].map((one) => ({ deskId: one.deskId, personaId: one.personaId, thread: one.thread, events: one.events() }));
+			const now = Date.now();
 			for (const { deskId, events } of tapes) {
-				for (const event of events) if (isTeammateAsk(event) && event.decision !== undefined) settleAnswer(deskAskKey(deskId, event));
+				for (const event of events) {
+					if (!isCard(event) || waits(event, now)) continue;
+					settleAnswer(deskAskKey(deskId, event));
+					if (deskId === activeDeskId()) settleAnswer(askKey(event));
+				}
 			}
-			const next = teammateAsks(tapes);
-			setAsks((known) => (same(known, next) ? known : next));
+			const next = waitingCards(tapes, now);
+			if (same(known, next)) return;
+			const settled = known.some((one) => one.thread.kind !== "dm" && !next.some((other) => other.key === one.key));
+			known = next;
+			setAsks(next);
+			if (settled) list();
 		};
+		const watch = (deskId: string, personaId: string, thread: ThreadId) => {
+			const key = `${deskId}\u0000${thread.kind}\u0000${thread.key}`;
+			if (watched.has(key)) return;
+			watched.set(key, { deskId, personaId, thread, ...watchThread(deskId, thread, read) });
+		};
+		const list = () => {
+			for (const line of wanted.split("\n")) {
+				const [deskId = "", personaId = "", waiting = ""] = line.split("\u0000");
+				if (waiting === "") continue;
+				void wireFor(deskId)
+					.command("thread.list", { personaId })
+					.then(
+						(rows: ThreadSummary[] | null) => {
+							if (ended) return;
+							for (const row of rows ?? []) if (row.waiting && row.thread.kind !== "dm") watch(deskId, personaId, row.thread);
+							read();
+						},
+						() => {},
+					);
+			}
+		};
+		relist.current = list;
 		for (const line of wanted.split("\n")) {
 			const [deskId = "", personaId = ""] = line.split("\u0000");
-			watched.push({ deskId, personaId, ...watchThread(deskId, dmOf(personaId), read) });
+			watch(deskId, personaId, dmOf(personaId));
 		}
 		read();
 		return () => {
-			for (const one of watched) one.stop();
+			ended = true;
+			relist.current = () => {};
+			for (const one of watched.values()) one.stop();
 		};
 	}, [wanted]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a teammate's row moving is what lists its threads again.
+	useEffect(() => relist.current(), [wanted, signs]);
 	return asks.every((ask) => sources.some((source) => source.deskId === ask.deskId && source.personaId === ask.personaId)) ? asks : NONE;
+}
+
+/** The kinds of event a person answers. */
+const CARDS: ReadonlySet<string> = new Set<Ask["kind"]>(["permission", "human_action", "credential_ask", "passkey_ask", "secret_use_ask", "cookie_ask", "exchange_paused", "quiet_paused"]);
+
+function isCard(event: TranscriptEvent): event is Ask {
+	return CARDS.has(event.kind);
 }

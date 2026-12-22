@@ -2145,8 +2145,11 @@ the phones are sent one notice a card, at most one every 30 seconds about
 one teammate. A server has no window, so its cards are only ever on
 other screens. There is one card
 a teammate: while it waits, that teammate's other requests wait behind it
-and the card counts them. Deny refuses what waits. Allow once runs the
-one operation shown, and the next one asks again. Always allow on the
+and the card counts them. Its keys are Allow for, Always and Deny. Allow
+for lets that one teammate work there with no card for a time, 15 minutes
+unless the menu on the key says 1 hour, 8 hours or 1 day; Once, in the
+same menu, runs the one operation shown, and the next one asks again.
+Deny refuses what waits. Always on the
 card sets that desk's picker to Always allow: it is the same setting, not
 a grant to that teammate, and it lets through everything that waits on
 any card. The first answer wins. Every other window and phone still
@@ -2173,7 +2176,7 @@ is refused with no card and no notice.
 Who may answer is who may change the setting: the person's own seats,
 each proved by its device. That is the desk's own window, the person's
 phone, and any desktop of the Space opening the desk as owner, and each
-has all three keys. The window of the desk the asking teammate runs on is
+has every key. The window of the desk the asking teammate runs on is
 one of them: its person is the owner, and the card shows there with its
 keys like anywhere else. One guard stays: nothing running as a teammate
 answers. A teammate has no tool that answers a card or changes the
@@ -2181,6 +2184,29 @@ setting, a desk's link to another desk and its teammate-only link are
 refused both, and a server never holds a seat on another desk. Beta 5
 kept Always allow to the desk's own window and the phone; that is gone,
 and docs/security.md says what it widens.
+
+A time allowed is the person's answer to what the card showed, so it
+covers no more than that: one teammate, at the reach the card named. The
+same teammate given Whole machine later is asked about again, and so is
+every other teammate. The setting itself does not change. Settings →
+Devices lists each one under the desk's picker, with its reach, when it
+ends, who gave it and End. End stops what that teammate runs there; a
+time that runs out lets an operation already started finish. A change of
+the picker, a Deny to that teammate, its leaving the roster, a new
+admission of either desk, or a restart ends it too: it is kept in memory
+only, so the worst a lost one does is ask again. Turning the link between
+the two desks off, or the Space's communications, pauses it: nothing runs
+and nothing is listed, and what is left of it counts again once they are
+on.
+
+Needs you is one list for every computer. Beside the asks to work on a
+desk, each window and the phone show every card waiting in any
+teammate's conversation on any desk of the Space, whichever conversation
+is open, and answer it on its own desk over the seat they already hold
+there. A card that takes something typed, a screen or a sign-in says
+what it asks and opens the conversation, and on the phone so do a pause,
+the use of a secret and a card in a thread. No desk is told of another's
+cards.
 
 A change of the picker takes effect for operations that have not started.
 From Always allow to Ask every time, an operation already let through
@@ -2232,8 +2258,8 @@ desk in each row's tag.
 Recent activity says what ran: the teammate
 and its desk, the command or the file tool's path on one line, how it
 ended and when, with the whole text and the command's directory one press
-away. An operation is recorded once it was permitted, by a card or by
-Always allow; a request that was denied or not answered leaves no record.
+away. An operation is recorded once it was permitted, by a card, by a
+time allowed or by Always allow; a request that was denied or not answered leaves no record.
 The text is cut to 500 characters and kept for the 20 operations the list
 shows, in `desk-operations.sqlite3` in the desk's data folder, readable
 by its owner alone. It is in no backup and not in the room log, and no

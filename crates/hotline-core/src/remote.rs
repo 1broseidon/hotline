@@ -974,16 +974,8 @@ impl Remote {
     }
     pub fn status(&self) -> RemoteStatus {
         self.refresh_endpoints();
-        let connected = self.admission.connected();
         let s = lock(&self.state);
         RemoteStatus {
-            connected_device_ids: Some(
-                s.saved
-                    .all_grants()
-                    .filter(|g| connected.contains(&g.device.id))
-                    .map(|g| g.device.id.clone())
-                    .collect(),
-            ),
             space_route: s.relay.revision.as_ref().map(|_| s.saved.links_relay_only),
             enabled: !s.endpoints.is_empty(),
             host: s.saved.host.clone(),

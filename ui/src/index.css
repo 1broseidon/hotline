@@ -2594,6 +2594,26 @@
 		overflow-wrap: anywhere;
 		line-height: 16px;
 	}
+	/* One key in two parts: its usual answer, and the caret that opens the
+	 * others. They share the hairline between them. */
+	.split-key {
+		display: inline-flex;
+		flex-shrink: 0;
+	}
+	.split-key > .control {
+		line-height: 16px;
+	}
+	.split-key > .control:first-child {
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+	.split-key > .control:last-child {
+		width: 24px;
+		margin-left: var(--hairline);
+		padding: 0;
+		border-top-left-radius: 0;
+		border-bottom-left-radius: 0;
+	}
 	/* A card's kind, and the rail's heading: the instrument voice, in
 	 * sentence case. Not a label shouting over every section. */
 	.eyebrow {
@@ -2800,6 +2820,23 @@
 		border-radius: var(--radius-control);
 		color: var(--accent);
 		font-weight: 600;
+	}
+	/* Another conversation's card: whose it is and where, over the card. */
+	.ask-elsewhere-who {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		color: var(--ink-2);
+		font-weight: 600;
+	}
+	.ask-elsewhere-what {
+		padding: 0 6px;
+	}
+	.ask-elsewhere > :is(.card, .ask-card) {
+		max-width: none;
+		width: 100%;
+		margin-top: 0;
 	}
 	.composer-ask-next:hover {
 		background: var(--fill-hover);

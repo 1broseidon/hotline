@@ -241,6 +241,10 @@ pub struct SpaceLogEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub on: Option<bool>,
+    /// A removal that is a phone's own leaving, signed for it by `signer`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub left: bool,
 }
 
 /// A Space's member list as a window or a phone reads it: the desks and
@@ -481,11 +485,6 @@ pub struct RemoteStatus {
     pub endpoint: Option<String>,
     pub endpoints: Vec<String>,
     pub addresses: Vec<String>,
-    /// Authenticated direct or relayed connections, limited to listed grants.
-    /// Older desks do not report presence.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub connected_device_ids: Option<Vec<String>>,
     pub devices: Vec<RemoteDevice>,
     pub error: Option<String>,
     /// The paired desk carrying visitors to this one, when one is chosen.

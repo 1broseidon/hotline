@@ -302,6 +302,44 @@ async fn desks_offer_their_own_values_once_and_settle_on_one_each() {
     assert!(studio.desk.log.migrated("space-settings-published"));
 }
 
+/// An older phone app takes only desktops' records, and refuses the whole
+/// list for one a server signed: a phone would then never learn of a desk
+/// added later. The settings are left out of what it is served, on every
+/// desk that holds them, and the records its check needs are not.
+#[tokio::test]
+async fn the_list_a_phone_is_served_holds_no_setting_a_server_signed() {
+    let studio = booted(Harness::new().await).await;
+    let server = served().await;
+    founded(&studio);
+    admit(&studio, &server);
+    studio.remote.space_set_comms(false).unwrap();
+    hears(&server, &studio);
+    set_locally(&server, "accent", json!("rose"));
+    server.remote.publish_space_settings().unwrap();
+    hears(&studio, &server);
+    for desk in [&studio, &server] {
+        assert!(
+            list(desk).settings.contains_key(&SpaceSetting::Accent),
+            "the desk holds what the server signed"
+        );
+        let answer = desk.remote.space_members_served().unwrap();
+        let kept: Vec<_> = answer
+            .records
+            .iter()
+            .map(|record| (record.record_type, record.subject.id.as_str()))
+            .filter(|(kind, _)| *kind == crate::contract::SpaceMemberType::Setting)
+            .map(|(_, id)| id)
+            .collect();
+        assert_eq!(kept, [crate::members::COMMS]);
+        assert_eq!(answer.members.desks.len(), 2);
+        let admitted = answer
+            .records
+            .iter()
+            .filter(|record| record.record_type == crate::contract::SpaceMemberType::Desk);
+        assert_eq!(admitted.count(), 2);
+    }
+}
+
 /// A1: a server changes only the name, the person's name, the accent and
 /// when a new chapter starts; for the other three, set or cleared, alone or
 /// with others, it is told to change them on a desktop and signs nothing.

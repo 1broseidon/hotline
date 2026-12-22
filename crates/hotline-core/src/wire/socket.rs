@@ -1181,9 +1181,9 @@ async fn answered_as(
                 (Command::DesksTags { change }, Some(phone)) if seat.is_owner() => {
                     phone.desk_tags(change.as_ref()).map(|tags| json!(tags))
                 }
-                (Command::DesksWork { mode }, Some(phone)) if seat.is_owner() => {
-                    phone.desk_work(*mode).map(|work| json!(work))
-                }
+                (Command::DesksWork { mode, end }, Some(phone)) if seat.is_owner() => phone
+                    .desk_work(*mode, end.as_deref())
+                    .map(|work| json!(work)),
                 (
                     Command::DesksTags { .. }
                     | Command::DesksAnswer { .. }
@@ -1191,6 +1191,9 @@ async fn answered_as(
                     None,
                 ) if seat.is_owner() => Err(super::seat::ANSWER_AS_OWNER.to_string()),
                 (Command::RemoteDevices {}, Some(phone)) => Ok(json!(phone.devices())),
+                (Command::SpacesLeavePhone { id }, Some(phone)) => {
+                    phone.leave_space(id).map(|()| Value::Null)
+                }
                 (Command::MobilePushRegister { token, platform }, Some(phone)) => {
                     phone.register_push(token.clone(), platform.clone())
                 }

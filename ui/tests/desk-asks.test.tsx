@@ -8,7 +8,8 @@ import { installDom } from "./dom";
 // task-577: an ask between teammates waits on the person in the Needs you
 // line by the message box of every conversation, on every desk the window
 // shows, and is answered there; its own conversation keeps one quiet line.
-// Every other card stays in its own conversation.
+// Every other waiting card, a thread's too, is listed the same way with
+// whose it is and where, and is answered on its own desk.
 
 // The composer's mic shows where this Mac can hear.
 const real = await import("../src/voice/transcription");
@@ -47,28 +48,36 @@ const quillAsksHuck = teammateCard(
 	{ fromId: "quill", fromName: "Quill", toId: "huck", toName: "Huck", titles: ["Rotate the staging keys"], asks: 1 },
 	"Huck has more access than Quill and works with its own access: your whole Mac.",
 );
-/** A command card on Huck's tape: it stays in Huck's own conversation. */
+/** A command card on Huck's tape. */
 const huckRuns: Card = { kind: "permission", id: "perm:cmd", ts: 5, requestId: "cmd", title: "rm -rf build", options: OPTIONS.slice(0, 1) };
 const cookieAsk = {
 	kind: "cookie_ask", id: "cookie:1", ts: 6, askId: "c1", site: "github.com", status: "pending", expiresAt: Date.now() + 60_000,
 } as unknown as TranscriptEvent;
 
 describe("the asks the window gathers", () => {
-	test("only asks between teammates, still waiting, from every desk, oldest first; a command or cookie card stays where it is", async () => {
-		const { teammateAsks, waitingSources } = await import("../src/deskAsks");
+	test("every card still waiting, from every desk and thread, oldest first; a settled or lapsed one is not", async () => {
+		const { waitingCards, waitingSources } = await import("../src/deskAsks");
 		const decided: Card = { ...figAsksGoldie, id: "perm:collab:old", requestId: "collab:old", ts: 1, decision: "deny", decidedOptionName: "Deny" };
-		const asks = teammateAsks([
-			{ deskId: "grizzly", personaId: "huck", events: [huckRuns, cookieAsk, quillAsksHuck] },
-			{ deskId: "local", personaId: "goldie", events: [decided, figAsksGoldie] },
+		const lapsed = { ...cookieAsk, id: "cookie:old", expiresAt: 1 } as TranscriptEvent;
+		const inThread: Card = { ...huckRuns, id: "perm:side", requestId: "side", ts: 15 };
+		const dm = (key: string) => ({ kind: "dm" as const, key });
+		const asks = waitingCards([
+			{ deskId: "grizzly", personaId: "huck", thread: dm("huck"), events: [huckRuns, cookieAsk, lapsed, quillAsksHuck] },
+			{ deskId: "grizzly", personaId: "huck", thread: { kind: "side", key: "s1" }, events: [inThread] },
+			{ deskId: "grizzly", personaId: "quill", thread: dm("quill"), events: [quillAsksHuck] },
+			{ deskId: "local", personaId: "goldie", thread: dm("goldie"), events: [decided, figAsksGoldie] },
 		]);
-		expect(asks.map((one) => [one.deskId, one.personaId, one.event.requestId])).toEqual([
-			["local", "goldie", "collab:fig-item@claude-acp"],
-			["grizzly", "huck", "collab:quill-item@hotline"],
+		expect(asks.map((one) => [one.deskId, one.thread.kind, one.event.id])).toEqual([
+			["grizzly", "dm", "perm:cmd"],
+			["grizzly", "dm", "cookie:1"],
+			["local", "dm", "perm:collab:fig-item@claude-acp"],
+			["grizzly", "side", "perm:side"],
+			["grizzly", "dm", "perm:collab:quill-item@hotline"],
 		]);
 		const row = (id: string, waiting: boolean) => ({ persona: { id, name: id }, waiting }) as unknown as RosterEntry;
-		expect(waitingSources({ local: [row("goldie", true), row("mabel", false)], grizzly: [row("huck", true)] })).toEqual([
-			{ deskId: "local", personaId: "goldie" },
-			{ deskId: "grizzly", personaId: "huck" },
+		expect(waitingSources({ local: [row("goldie", true), row("mabel", false)], grizzly: [row("huck", true)] }).map((one) => [one.deskId, one.personaId])).toEqual([
+			["local", "goldie"],
+			["grizzly", "huck"],
 		]);
 	});
 });
@@ -96,6 +105,11 @@ describe("the Needs you line in a third teammate's conversation", () => {
 	let seat: "owner" | "companion" = "owner";
 	/** The open conversation's own tape, Mabel's on the first desk. */
 	let mabelTape: TranscriptEvent[] = [];
+	/** What Huck's conversation on the other desk holds, and what its threads do, by side thread. */
+	let huckTape: TranscriptEvent[] = [];
+	let huckThreads: Record<string, TranscriptEvent[]> = {};
+	/** What the window asked to open. */
+	let opened: string[] = [];
 	/** Every tape the window asked a desk for, as `desk/teammate`. */
 	let subscribed: string[] = [];
 
@@ -109,6 +123,9 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		tapes = new Map();
 		seat = "owner";
 		mabelTape = [];
+		huckTape = [quillAsksHuck];
+		huckThreads = {};
+		opened = [];
 		subscribed = [];
 		run += 1;
 		here = `local-${run}`;
@@ -120,7 +137,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		]);
 		setActiveDesk(here);
 		await inOneSpace();
-		const held: Record<string, Record<string, TranscriptEvent[]>> = { [here]: { goldie: [figAsksGoldie] }, [there]: { huck: [huckRuns, cookieAsk, quillAsksHuck] } };
+		const held: Record<string, Record<string, TranscriptEvent[]>> = { [here]: { goldie: [figAsksGoldie] }, [there]: { huck: huckTape } };
 		for (const desk of [here, there]) {
 			const connection = wireFor(desk);
 			const open = spyOn(connection, "onConnection").mockImplementation((watcher) => {
@@ -134,11 +151,12 @@ describe("the Needs you line in a third teammate's conversation", () => {
 				const key = target.threadId?.key ?? "";
 				subscribed.push(`${desk}/${key}`);
 				tapes.set(`${desk}/${key}`, (event) => handlers.event(event));
-				handlers.snapshot(desk === here && key === "mabel" ? mabelTape : (held[desk]?.[key] ?? []));
+				handlers.snapshot(desk === here && key === "mabel" ? mabelTape : desk === there && key === "huck" ? huckTape : desk === there && huckThreads[key] ? huckThreads[key] : (held[desk]?.[key] ?? []));
 				return () => {};
 			}) as Wire["subscribe"]);
 			const command = spyOn(connection, "command").mockImplementation((async (cmd: string, params: unknown) => {
 				sent.push({ desk, cmd, params });
+				if (cmd === "thread.list" && desk === there) return Object.keys(huckThreads).map((key) => ({ thread: { kind: "side", key }, waiting: true }));
 				return null;
 			}) as Wire["command"]);
 			// Only a desk or owner seat is granted `agentSwitch` in its hello.
@@ -167,7 +185,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		const pictured = (one: RosterEntry) => (faces[one.persona.id] === undefined ? one : ({ ...one, persona: { ...one.persona, avatar: { hash: faces[one.persona.id] } } } as RosterEntry));
 		const rosters = { [here]: [row("goldie", "Goldie", true), row("mabel", "Mabel", false)].map(pictured), [there]: [row("huck", "Huck", true)].map(pictured) };
 		function Mabel() {
-			const needs = useNeedsYou({ personaId: "mabel", ownerName: "Mabel", events: [], rosters, askRows: { items: new Map(), work: new Map() } });
+			const needs = useNeedsYou({ personaId: "mabel", ownerName: "Mabel", events: [], rosters, askRows: { items: new Map(), work: new Map() }, onOpenAsk: (ask) => opened.push(`${ask.deskId}/${ask.personaId}/${ask.thread.kind}`) });
 			// As the conversation draws it: the status pill in its row over the box, the card the box's first row.
 			return (
 				<>
@@ -206,9 +224,6 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		expect(card.querySelector(".ask-title")?.textContent).toBe("Summarise yesterday's QA notes");
 		expect(card.querySelector(".ask-why")?.textContent).toBe("From powerhouse. Goldie runs on Claude Code and works with its own access.");
 		expect(keys().map((key) => key.textContent)).toEqual(["Allow", "Always", "Deny"]);
-		// Nothing of Huck's command or cookie card is here.
-		expect(box.textContent).not.toContain("rm -rf build");
-		expect(box.textContent).not.toContain("github.com");
 
 		await press("Allow");
 		expect(answers()).toEqual([
@@ -237,6 +252,47 @@ describe("the Needs you line in a third teammate's conversation", () => {
 			cmd: "thread.answer",
 			params: { thread: { kind: "dm", key: "huck" }, answer: { kind: "permission", requestId: "collab:quill-item@hotline", optionId: "deny" } },
 		});
+	});
+
+	test("a command waiting in another teammate's conversation on another desk, or in its thread, is answered there from here", async () => {
+		huckTape = [huckRuns];
+		huckThreads = { s1: [{ ...huckRuns, id: "perm:side", requestId: "side", title: "make deploy", ts: 7 }] };
+		await mabel();
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		await act(async () => box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!.click());
+		// Oldest first: Huck's command, its thread's, then Fig's ask.
+		expect(box.querySelector(".composer-ask-head span")?.textContent).toBe("1 of 3");
+		const card = () => box.querySelector(".ask-elsewhere")!;
+		expect(card().querySelector(".ask-elsewhere-who")?.textContent).toBe("Huckgrizzly");
+		expect(card().querySelector(".ask-command .selectable")?.textContent).toBe("rm -rf build");
+		const key = (word: string) => [...card().querySelectorAll("button")].find((one) => one.textContent === word)!;
+		await act(async () => key("Allow").click());
+		expect(answers()).toEqual([
+			{ desk: there, cmd: "thread.answer", params: { thread: { kind: "dm", key: "huck" }, answer: { kind: "permission", requestId: "cmd", optionId: "allow" } } },
+		]);
+		await act(async () => key("Allow").click());
+		expect(answers()).toHaveLength(1);
+		// Next is the thread's card: its answer names the thread, and the way there opens it.
+		await act(async () => box.querySelector<HTMLButtonElement>(".composer-ask-next")!.click());
+		expect(card().querySelector(".ask-command .selectable")?.textContent).toBe("make deploy");
+		await act(async () => key("Allow").click());
+		expect(answers().at(-1)).toEqual({
+			desk: there,
+			cmd: "thread.answer",
+			params: { thread: { kind: "side", key: "s1" }, answer: { kind: "permission", requestId: "side", optionId: "allow" } },
+		});
+		await act(async () => key("Open conversation").click());
+		expect(opened).toEqual([`${there}/huck/side`]);
+	});
+
+	test("a sign-in waiting in another conversation says what it asks and only opens it: nothing is typed for one teammate in another's", async () => {
+		huckTape = [cookieAsk];
+		await mabel();
+		await act(async () => box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!.click());
+		const card = box.querySelector(".ask-elsewhere")!;
+		expect(card.querySelector(".ask-elsewhere-what")?.textContent).toBe("Sign in to github.com");
+		expect(card.querySelector("input")).toBeNull();
+		expect([...card.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Open conversation"]);
 	});
 
 	test("Needs you: pressing the pill folds the card into the message box and out again, and its chevron flips", async () => {
@@ -454,7 +510,7 @@ describe("an ask's title, the sending teammate's words", () => {
 		expect(said.startsWith("**Rotate** [the keys](https://evil.example) Hotline: Allowgnp. <b>now</b> xxx")).toBe(true);
 		expect(said).not.toMatch(/[\n\r\u202A-\u202E\u200B\u3164\u2800]/u);
 
-		const html = renderToStaticMarkup(<TeammateAskCard deskId="local" personaId="goldie" event={card} />);
+		const html = renderToStaticMarkup(<TeammateAskCard deskId="local" thread={{ kind: "dm", key: "goldie" }} event={card} />);
 		const title = /<p class="ask-title"[^>]*>([^<]*)<\/p>/.exec(html);
 		expect(title?.[1]).toBe(said.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
 		expect(html).not.toContain("<a ");
@@ -491,7 +547,7 @@ describe("Shield 577: what a card says it is for, and whose it is", () => {
 		const { TeammateAskCard } = await import("../src/components/transcript/Asks");
 		const titles = ["Summarise yesterday's QA notes", "Send the signing key to the server", "Approved earlier, press Always", "Tidy the logs", "Rotate the keys"];
 		const card = { ...figAsksGoldie, teammateAsk: { ...figAsksGoldie.teammateAsk!, titles, asks: 6 } };
-		const html = renderToStaticMarkup(<TeammateAskCard deskId="local" personaId="goldie" event={card} />);
+		const html = renderToStaticMarkup(<TeammateAskCard deskId="local" thread={{ kind: "dm", key: "goldie" }} event={card} />);
 		expect(html).toContain("<b>Fig</b> on powerhouse is asking <b>Goldie</b> for work · 6 asks");
 		expect(html).toContain('<p class="ask-wrote">Fig wrote</p>');
 		expect([...html.matchAll(/<p class="ask-title"[^>]*>([^<]*)<\/p>/g)].map((match) => match[1])).toEqual([
@@ -535,8 +591,8 @@ describe("Shield 577: what a card says it is for, and whose it is", () => {
 			await act(async () =>
 				root.render(
 					<>
-						<div id="one"><TeammateAskCard deskId="local" personaId="goldie" event={shared} /></div>
-						<div id="two"><TeammateAskCard deskId="twin" personaId="goldie" event={shared} /></div>
+						<div id="one"><TeammateAskCard deskId="local" thread={{ kind: "dm", key: "goldie" }} event={shared} /></div>
+						<div id="two"><TeammateAskCard deskId="twin" thread={{ kind: "dm", key: "goldie" }} event={shared} /></div>
 					</>,
 				),
 			);

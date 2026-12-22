@@ -504,6 +504,21 @@ impl Remote {
         key: &str,
         compromised: bool,
     ) -> Result<(SpaceMemberRecord, Change), String> {
+        self.remove_member_saying(key, compromised, Map::new())
+    }
+
+    /// The removal of a phone that asked to go, said as its leaving.
+    pub(super) fn phone_left(&self, key: &str) -> Result<Change, String> {
+        let left = Map::from_iter([("left".to_owned(), json!(true))]);
+        Ok(self.remove_member_saying(key, false, left)?.1)
+    }
+
+    fn remove_member_saying(
+        &self,
+        key: &str,
+        compromised: bool,
+        mut ext: Map<String, Value>,
+    ) -> Result<(SpaceMemberRecord, Change), String> {
         let members = self.list()?;
         let subject = SpaceMemberSubject {
             id: members
@@ -515,7 +530,6 @@ impl Remote {
             reach: None,
             kind: None,
         };
-        let mut ext = Map::new();
         ext.insert("keeps".into(), json!(self.keeps(key, compromised)?));
         let out = self.apply(self.sign_member(SpaceMemberType::Remove, subject, ext)?)?;
         if !out.1.removed_self {

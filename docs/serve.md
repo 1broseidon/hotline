@@ -122,7 +122,7 @@ Always allow, Ask every time (where a new server starts) or Never allow. A
 server has no Settings of its own. Change it from Settings → Devices on any
 desktop of the Space, under the server's row, or from your phone. Under Ask
 every time each request raises a card on your desktops' windows and your
-phones; answer it there. With none of them connected the card waits five
+phones; answer it there, once, for a time or always. With none of them connected the card waits five
 minutes for one, a phone that gets the server's notifications is sent one,
 and then the teammate is told nobody could answer.
 

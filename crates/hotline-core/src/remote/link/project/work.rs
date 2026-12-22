@@ -5,8 +5,10 @@
 //! The setting is Always allow, Ask every time or Never allow, and every
 //! desk starts on Ask every time. Never allow: the desk does not list
 //! itself, and a request gets one sentence. Ask every time: every
-//! operation waits on a card the person answers Deny, Allow once or Always
-//! allow, and Always allow on the card is this same setting, changed.
+//! operation waits on a card the person answers Deny, Allow once, Allow for
+//! a time or Always allow. Allowed for a time, that one teammate works here
+//! with no card until it is over ([`Allowance`]); Always allow on the card
+//! is this same setting, changed.
 //! Always allow: any teammate on any other desk of the Space works here
 //! with no card. The setting is saved here alone, outside backups and the
 //! room log, and its last twenty changes are saved with it.
@@ -22,7 +24,9 @@
 //! the answer are changed only over this desk's own wire, by a seat
 //! `wire/seat.rs` names, which says who it is.
 use super::*;
-use crate::contract::{DeskAnswer, DeskAnswered, DeskAsk, DeskMode, DeskWork, Reach};
+use crate::contract::{
+    DeskAllowance, DeskAnswer, DeskAnswered, DeskAsk, DeskMode, DeskWork, Reach,
+};
 use crate::hands::WORK_OFF;
 use crate::session::now_ms;
 use std::collections::VecDeque;
@@ -50,12 +54,51 @@ use policy::Saved;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
     Once,
+    /// The person let this teammate work here for a time.
+    Allowed,
     Policy,
     Deny,
     /// The setting became Never allow.
     Off,
     /// The teammate left its desk's roster.
     Left,
+}
+
+/// What let an operation run here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Permit {
+    /// The person's answer to its own card.
+    Card,
+    /// The time its teammate was allowed, which must not have ended before
+    /// the operation starts.
+    Allowance,
+    /// The setting, Always allow.
+    Setting,
+}
+
+/// A teammate let work here for a time, by its answer on a card. Held in
+/// memory under the teammate's id for this desk, so a new admission of
+/// either desk matches none, and a restart asks again.
+struct Allowance {
+    view: DeskAllowance,
+    binding: Binding,
+    window: ConsentWindow,
+}
+
+/// How long an answer lets its teammate work here.
+fn allows_for(answer: DeskAnswer) -> Option<Duration> {
+    match answer {
+        DeskAnswer::Minutes15 => Some(Duration::from_mins(15)),
+        DeskAnswer::Hour1 => Some(Duration::from_hours(1)),
+        DeskAnswer::Hours8 => Some(Duration::from_hours(8)),
+        DeskAnswer::Day1 => Some(Duration::from_hours(24)),
+        DeskAnswer::Deny | DeskAnswer::Once | DeskAnswer::Always => None,
+    }
+}
+
+/// Whether work let as far as `given` covers an operation reaching `asked`.
+fn covers(given: Reach, asked: Reach) -> bool {
+    given == Reach::Machine || asked == Reach::Workspace
 }
 
 struct Waiter {
@@ -76,6 +119,8 @@ pub(super) struct Work {
     /// The operations waiting for an answer, by the asking teammate's id
     /// for this desk ([`id`]). The first of each is that teammate's card.
     asks: HashMap<String, VecDeque<Waiter>>,
+    /// The teammates allowed to work here for a time, by the same id.
+    allowed: HashMap<String, Allowance>,
     watch: tokio::sync::watch::Sender<Vec<DeskAsk>>,
     /// Until when a teammate that was denied, or not answered, raises no
     /// card. Kept in memory: a restart forgets it, and so asks again.
@@ -169,6 +214,10 @@ impl Work {
                     let given = match done.answer {
                         DeskAnswer::Deny => "Deny",
                         DeskAnswer::Once => "Allow once",
+                        DeskAnswer::Minutes15 => "Allow for 15 minutes",
+                        DeskAnswer::Hour1 => "Allow for 1 hour",
+                        DeskAnswer::Hours8 => "Allow for 8 hours",
+                        DeskAnswer::Day1 => "Allow for 1 day",
                         DeskAnswer::Always => "Always allow",
                     };
                     format!("{} answered this already: {given}.", done.by)
@@ -212,6 +261,48 @@ impl Work {
         true
     }
 
+    /// Whether the person's time for this teammate covers an operation
+    /// reaching `reach` now.
+    pub(super) fn allows(&self, work: &str, reach: Reach) -> bool {
+        self.allowed
+            .get(work)
+            .is_some_and(|one| covers(one.view.reach, reach) && !one.window.expired())
+    }
+
+    /// Lets the teammate on `card` work here for `time`, and lets run what
+    /// it has waiting that this covers.
+    fn allow(&mut self, work: &str, card: &DeskAsk, binding: Binding, time: Duration, by: &str) {
+        self.allowed.retain(|_, one| !one.window.expired());
+        self.allowed.insert(
+            work.to_owned(),
+            Allowance {
+                view: DeskAllowance {
+                    id: Uuid::new_v4().to_string(),
+                    desk_id: card.desk_id.clone(),
+                    persona_id: card.persona_id.clone(),
+                    name: card.name.clone(),
+                    desk_name: card.desk_name.clone(),
+                    reach: card.reach,
+                    until: now_ms().saturating_add(i64::try_from(time.as_millis()).unwrap_or(0)),
+                    by: by.to_owned(),
+                },
+                binding,
+                window: ConsentWindow::new(time),
+            },
+        );
+        let waiting = self.asks.remove(work).unwrap_or_default();
+        let (run, wait): (VecDeque<_>, VecDeque<_>) = waiting
+            .into_iter()
+            .partition(|waiter| covers(card.reach, waiter.view.reach));
+        for waiter in run {
+            let _ = waiter.answer.send(Verdict::Allowed);
+        }
+        if !wait.is_empty() {
+            self.asks.insert(work.to_owned(), wait);
+            self.promote(work);
+        }
+    }
+
     /// Tells everything waiting on one teammate's card the same thing.
     fn settle(&mut self, work: &str, verdict: Verdict) {
         for waiter in self.asks.remove(work).into_iter().flatten() {
@@ -237,8 +328,11 @@ impl Access {
     /// Applies the setting already committed by `by` to
     /// what waits and what runs. Never allow refuses every card and ends
     /// every running operation at once. Always allow lets through what was
-    /// waiting on a card. Either answers every card that waited, by `by`.
+    /// waiting on a card. Either answers every card that waited, by `by`. Any
+    /// change ends every time a teammate was allowed: the new setting is
+    /// what the person means now.
     fn set_mode(&mut self, mode: DeskMode, by: &str) {
+        self.work.allowed.clear();
         let answer = match mode {
             DeskMode::Always => Some(DeskAnswer::Always),
             DeskMode::Ask => None,
@@ -339,12 +433,51 @@ impl Remote {
             access.set_mode(mode, by);
         }
         let changed = policy.changes.last();
+        access.work.allowed.retain(|_, one| !one.window.expired());
+        let mut allowed: Vec<DeskAllowance> = access
+            .work
+            .allowed
+            .values()
+            .filter(|one| {
+                let Binding { key, root, .. } = &one.binding;
+                self.desk_binding(&one.view.desk_id, key, root).as_ref() == Some(&one.binding)
+            })
+            .map(|one| one.view.clone())
+            .collect();
+        allowed.sort_by(|a, b| (a.until, &a.id).cmp(&(b.until, &b.id)));
         Ok(DeskWork {
+            allowed,
             scope: self.work_scope(),
             mode: policy.mode,
             by: changed.map(|change| change.by.clone()),
             at: changed.map(|change| change.at),
         })
+    }
+
+    /// Ends the time a teammate was allowed before it is over, and what it
+    /// has running here. One already over changes nothing.
+    pub(crate) fn end_allowed(
+        &self,
+        allowance: &str,
+        owner: Option<&crate::remote::Phone>,
+    ) -> Result<(), String> {
+        let mut access = lock(&self.access);
+        let _updates = crate::members::hold_updates();
+        if owner.is_some_and(|seat| !seat.owns_work()) {
+            return Err(DENIED.into());
+        }
+        let ended = access
+            .work
+            .allowed
+            .iter()
+            .find(|(_, one)| one.view.id == allowance)
+            .map(|(work, _)| work.clone());
+        if let Some(work) = ended {
+            access.work.allowed.remove(&work);
+            access.stop_work(&work);
+            access.publish();
+        }
+        Ok(())
     }
 
     /// The person's answer to the card `ask`, from any seat of theirs on
@@ -393,12 +526,15 @@ impl Remote {
                     })
             })
         };
-        let Some((work, card)) = access
+        let Some((work, card, binding)) = access
             .work
             .asks
             .iter()
             .find(|(_, queue)| shown(queue))
-            .and_then(|(work, queue)| Some((work.clone(), queue.front()?.view.clone())))
+            .and_then(|(work, queue)| {
+                let first = queue.front()?;
+                Some((work.clone(), first.view.clone(), first.binding.clone()))
+            })
         else {
             return Err(access.work.too_late(ask));
         };
@@ -406,6 +542,7 @@ impl Remote {
             DeskAnswer::Deny => {
                 access.work.answered(&card, answer, by);
                 access.work.settle(&work, Verdict::Deny);
+                access.work.allowed.remove(&work);
                 access.work.cool(&work);
             }
             DeskAnswer::Once => {
@@ -419,7 +556,12 @@ impl Remote {
                 let _ = first.answer.send(Verdict::Once);
                 access.work.promote(&work);
             }
-            // The card's third key is the setting itself.
+            DeskAnswer::Minutes15 | DeskAnswer::Hour1 | DeskAnswer::Hours8 | DeskAnswer::Day1 => {
+                let time = allows_for(answer).ok_or(MISSING)?;
+                access.work.answered(&card, answer, by);
+                access.work.allow(&work, &card, binding, time, by);
+            }
+            // Always allow is the setting itself.
             DeskAnswer::Always => {
                 let mut policy = self.policy()?;
                 if policy.mode != DeskMode::Ask {
@@ -442,6 +584,11 @@ impl Remote {
     pub(in crate::remote) fn work_roster(&self, desk: &str, key: &str, root: &str) {
         let concerned = |access: &Access| {
             !access.active.is_empty()
+                || access
+                    .work
+                    .allowed
+                    .values()
+                    .any(|one| one.view.desk_id == desk)
                 || access
                     .work
                     .asks
@@ -480,12 +627,21 @@ impl Remote {
                     .filter(|op| op.work == id(&binding, &op.teammate) && !here(&op.teammate))
                     .map(|op| op.work.clone()),
             )
+            .chain(
+                access
+                    .work
+                    .allowed
+                    .iter()
+                    .filter(|(_, one)| one.binding == binding && !here(&one.view.persona_id))
+                    .map(|(work, _)| work.clone()),
+            )
             .collect();
         if gone.is_empty() {
             return;
         }
         for work in gone {
             access.work.settle(&work, Verdict::Left);
+            access.work.allowed.remove(&work);
             access.stop_work(&work);
         }
         access.work.publish();
@@ -559,6 +715,14 @@ impl Remote {
     #[cfg(test)]
     pub(in crate::remote) fn answering(self: &Arc<Self>) -> Answering {
         self.answer_asks().1
+    }
+
+    /// As if every time a teammate was allowed had run out.
+    #[cfg(test)]
+    pub(in crate::remote) fn allowances_over(&self) {
+        for one in lock(&self.access).work.allowed.values_mut() {
+            one.window = ConsentWindow::new(Duration::ZERO);
+        }
     }
 
     /// As if the minute after a Deny or an unanswered card had passed.
@@ -643,9 +807,9 @@ impl ProjectChannel {
             .is_ok_and(|links| links.takes(desk, feature) == Some(true))
     }
 
-    /// Returns once this operation may run: at once, with `false`, while
-    /// the setting is Always allow; otherwise, with `true`, when the
-    /// person allows its card. Everything else is a refusal in one fixed
+    /// Returns once this operation may run, saying what let it: at once
+    /// while the setting is Always allow or the person's time for this
+    /// teammate covers it; otherwise when they allow its card. Everything else is a refusal in one fixed
     /// sentence. The card says the teammate's `reach` and shows `folder`,
     /// its own folder, where a walled call starts.
     #[expect(
@@ -661,7 +825,7 @@ impl ProjectChannel {
         call: &hands::Call,
         reach: Reach,
         folder: Option<&str>,
-    ) -> Result<bool, String> {
+    ) -> Result<Permit, String> {
         let work = self::id(binding, who);
         // The peer owns the operation id. Only this desk chooses the card id.
         let card_id = Uuid::new_v4().to_string();
@@ -679,8 +843,11 @@ impl ProjectChannel {
                 .map_or(DeskMode::Never, |saved| saved.mode)
             {
                 DeskMode::Never => return Err(WORK_OFF.into()),
-                DeskMode::Always => return Ok(false),
+                DeskMode::Always => return Ok(Permit::Setting),
                 DeskMode::Ask => {}
+            }
+            if access.work.allows(&work, reach) {
+                return Ok(Permit::Allowance);
             }
             if access
                 .work
@@ -767,8 +934,9 @@ impl ProjectChannel {
                 }
             };
             return match verdict {
-                Verdict::Once => Ok(true),
-                Verdict::Policy => Ok(false),
+                Verdict::Once => Ok(Permit::Card),
+                Verdict::Allowed => Ok(Permit::Allowance),
+                Verdict::Policy => Ok(Permit::Setting),
                 Verdict::Deny => Err(hands::WORK_DENIED.into()),
                 Verdict::Off => Err(WORK_OFF.into()),
                 Verdict::Left => Err(hands::WORK_LEFT.into()),

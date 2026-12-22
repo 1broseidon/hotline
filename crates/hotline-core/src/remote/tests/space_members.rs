@@ -618,6 +618,139 @@ async fn a_removed_phones_key_is_refused_on_every_desk_and_its_own_grant_goes_wi
     assert!(mini.remote.member(&phone_key).is_none());
 }
 
+/// A phone of the Space scanned in at `studio`, with its key.
+async fn phone_of(studio: &Harness, space: &crate::contract::Space) -> ([u8; 32], String) {
+    let qr = studio
+        .remote
+        .space_phone(space.id.clone(), "local", vec![])
+        .unwrap();
+    let (phone, public) = sealed::keypair().unwrap();
+    sealed_network::claim(studio, &qr, &phone).await.unwrap();
+    (phone, URL_SAFE_NO_PAD.encode(public))
+}
+
+#[tokio::test]
+async fn a_phone_that_leaves_is_answered_then_cut_off_everywhere_and_history_says_it_left() {
+    let studio = Harness::new().await;
+    let space = founded(&studio);
+    let (phone, phone_key) = phone_of(&studio, &space).await;
+    let (other, other_key) = phone_of(&studio, &space).await;
+    let mini = Harness::new().await;
+    admit(&studio, &mini);
+    let (mut at_studio, hello) = seated(&studio, &phone).await.unwrap();
+    assert!(can(&hello, "spaceLeave"));
+    let (mut at_mini, _) = seated(&mini, &phone).await.unwrap();
+
+    // Another Space's id takes nobody out of this one.
+    let elsewhere = json!({"id": "7de65f0a-613a-4a37-9504-8c6c6b3fb073"});
+    let refused = ask(&mut at_studio, 1, "spaces.leave_phone", elsewhere).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(studio.remote.member(&phone_key).is_some());
+
+    // A key named beside the Space's id is not read: the phone that asks goes.
+    let params = json!({"id": space.id, "key": other_key});
+    let answer = ask(&mut at_studio, 2, "spaces.leave_phone", params).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(studio.remote.member(&phone_key).is_none());
+    assert!(studio.remote.member(&other_key).is_some());
+    // What its key opened is ended by the time it is answered, so a desk
+    // that stops now lets it in no more.
+    {
+        let state = lock(&studio.remote.state);
+        assert!(state.saved.space_phone_revoked.contains(&phone_key));
+        assert!(
+            !state
+                .saved
+                .all_grants()
+                .any(|grant| grant.device.public_key.as_ref() == Some(&phone_key))
+        );
+    }
+    sealed_network::closed(&mut at_studio.socket).await;
+    assert!(studio.socket(&phone).await.is_none());
+
+    assert_eq!(
+        hears(&mini, &studio).removed,
+        std::slice::from_ref(&phone_key)
+    );
+    sealed_network::closed(&mut at_mini.socket).await;
+    assert!(mini.socket(&phone).await.is_none());
+    for desk in [&studio, &mini] {
+        let log = list(desk).log();
+        let gone = log
+            .iter()
+            .find(|entry| entry.record_type == crate::contract::SpaceMemberType::Remove)
+            .unwrap();
+        assert!(gone.left && gone.subject.key == phone_key);
+    }
+    assert!(seated(&studio, &other).await.is_some());
+}
+
+/// The phone reads the first words: the leave stands, so it asks no other
+/// desk and finishes on its own side.
+#[tokio::test]
+async fn a_leave_a_desk_stores_but_cannot_finish_saving_says_it_stands_and_stops_the_desk() {
+    let studio = Harness::new().await;
+    let space = founded(&studio);
+    let (phone, phone_key) = phone_of(&studio, &space).await;
+    let (mut at_studio, _) = seated(&studio, &phone).await.unwrap();
+    let file = studio.root.path().join("remote.json");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    let answer = ask(
+        &mut at_studio,
+        1,
+        "spaces.leave_phone",
+        json!({"id": space.id}),
+    )
+    .await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Left the Space")
+    );
+    assert!(studio.remote.member(&phone_key).is_none());
+    sealed_network::closed(&mut at_studio.socket).await;
+    assert!(lock(&studio.remote.state).cancel.is_cancelled());
+}
+
+#[tokio::test]
+async fn only_the_spaces_own_phone_at_a_desktop_can_ask_to_leave() {
+    let studio = Harness::new().await;
+    let space = founded(&studio);
+    let leave = json!({"id": space.id});
+    // A phone paired with this desk alone is in no Space to leave.
+    let qr = studio
+        .remote
+        .pairing_as(DeviceRole::Owner, Some(crate::contract::PairKind::Phone))
+        .unwrap();
+    let (alone, _) = sealed::keypair().unwrap();
+    sealed_network::claim(&studio, &qr, &alone).await.unwrap();
+    // A companion, and a desktop of the Space.
+    let companion = studio.pair_companion().await;
+    let mini = Harness::new().await;
+    admit(&studio, &mini);
+    let before = records(&studio).len();
+    for key in [&alone, &companion.private, &private(&mini)] {
+        let (mut socket, hello) = seated(&studio, key).await.unwrap();
+        assert!(!can(&hello, "spaceLeave"));
+        let reply = ask(&mut socket, 1, "spaces.leave_phone", leave.clone()).await;
+        assert_eq!(reply["ok"], false, "{reply}");
+    }
+    assert_eq!(records(&studio).len(), before);
+
+    // The Space's own phone, at a server of it: a server signs no leaving.
+    let (phone, phone_key) = phone_of(&studio, &space).await;
+    let server = served().await;
+    admit(&studio, &server);
+    let (mut at_server, hello) = seated(&server, &phone).await.unwrap();
+    assert!(can(&hello, "spaceMembers") && !can(&hello, "spaceLeave"));
+    let reply = ask(&mut at_server, 1, "spaces.leave_phone", leave).await;
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert!(server.remote.member(&phone_key).is_some());
+}
+
 #[tokio::test]
 async fn removing_a_compromised_desk_takes_everything_it_added_out_of_the_space_everywhere() {
     let studio = Harness::new().await;

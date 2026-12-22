@@ -4455,6 +4455,7 @@ network, and that stays each desk's own choice.
 | A desk that joins takes the Space's values and drops its own; one removed keeps what it had; a desk in no list keeps its own | `remote/tests/space_settings.rs` `a_desk_that_joins_takes_the_spaces_values_and_one_that_leaves_keeps_them` | — |
 | A value is only what its check writes, the name is never cleared, nothing rides along; a server's record of a desktop's key, set or cleared, is no record and never wins a fold | `hotline-room/src/members/tests.rs` `a_space_settings_record_holds_one_checked_value_and_its_signer_is_by_kind` | — |
 | A server signs only its four, refuses the rest by its handler and alone, offers only its four at first run, and its change persists and spreads with no desktop | `remote/tests/space_settings.rs` `a_server_signs_only_its_four_settings_and_spreads_them_with_no_desktop` | — |
+| The list a phone is served holds no setting the Space keeps, whichever desk signed it, so an older phone app that takes only desktops' records still reads it; the Relay choice and communications switch are still in it | `remote/tests/space_settings.rs` `the_list_a_phone_is_served_holds_no_setting_a_server_signed` | — |
 | A server's record of a desktop's key is refused where it arrives | `remote/tests/space_settings.rs` `a_servers_record_of_a_desktops_setting_is_refused_where_it_arrives` | — |
 | A removed desk's kept values stand against anything it signs later, at any counter; they fall back when compromised; the same records and value whichever it heard first, the later change or the removal, or both in one batch | `hotline-room/src/members/tests.rs` `a_removed_desks_settings_stand_while_kept_and_a_compromised_desks_fall_back` | — |
 | A compromised desk's name is signed again by the desk that removes it | `remote/tests/space_settings.rs` `a_compromised_desks_name_is_signed_again_by_the_desk_that_removes_it` | — |
@@ -4466,6 +4467,7 @@ network, and that stays each desk's own choice.
 | The settings' room counts the desks in the Space now; a removed desk's records leave room for the desk that replaces it | `hotline-room/src/members/tests.rs` `the_settings_room_counts_the_desks_in_the_space_now` | — |
 | A counter is bounded by time and cannot overflow; desks that were on, off, join late, hear changes split or in one batch, or hear a removal first take the same winner and hold the same records | `hotline-room/src/members/tests.rs` `a_space_setting_counter_is_bounded_by_time_and_every_desk_catches_up` | — |
 | About one change a second, ten at once; a repeat signs nothing | `remote/tests/space_settings.rs` `changes_are_limited_to_a_burst_and_repeats_sign_nothing` | — |
+| A phone may take itself, and nobody else, out of its Space. Default: any phone the Space holds may, at a desktop of it. Grant source: its own admission in the list, rechecked at the command. Enforced in `Phone::leave_space` (kind, admission, Space id, a desktop that signs); the key is the channel's, never a parameter. Residual risk: whoever holds the unlocked phone can take it out, which only withdraws access; what its key opens is ended and saved before the answer, while a session already open lasts half a second more; a phone that forced its leave stays listed until a desktop hears of it | `remote/tests/space_members.rs` `a_phone_that_leaves_is_answered_then_cut_off_everywhere_and_history_says_it_left`, `only_the_spaces_own_phone_at_a_desktop_can_ask_to_leave`, `a_leave_a_desk_stores_but_cannot_finish_saving_says_it_stands_and_stops_the_desk` | — |
 | Only a phone the Space holds (or a desktop of it) changes it, by `settings.update`, `spaces.rename` or the name card; a standalone phone, a grant from before kinds and a companion do not, the card waits, the hello says which; a phone let go is refused on its open seat | `remote/tests/space_settings.rs` `only_a_phone_the_space_holds_changes_it_and_the_name_card_is_checked_the_same` | — |
 | A yes on a call is checked as the seat on the call | `remote/tests/space_settings.rs` `a_yes_on_a_call_from_a_seat_the_space_does_not_hold_saves_no_name` | — |
 | A call's seat is the one on its connection: a duplicate start from another device is refused and changes nothing, a call nobody is on is no one's, and a call resumed on a new socket is that socket's | `wire/tests/owner_handler.rs` `voice_is_owner_only_through_the_real_handler`, `a_call_subscription_cannot_resume_another_devices_transport` | — |
@@ -6239,12 +6241,31 @@ model would choose to use the tools.
   that, so nothing runs twice. Always allow on a card sets the setting,
   and every seat that may change the setting may press it:
 
-  | Seat on the worked-on desk | Deny | Allow once | Always allow | The setting | Recent activity | What runs now, Stop |
-  |---|---|---|---|---|---|---|
-  | The desk's own window | yes | yes | yes | yes | yes | yes |
-  | The person's phone | yes | yes | yes | yes | yes | no |
-  | A desktop of the Space opening it as owner, the asking desk's included | yes | yes | yes | yes | yes | no |
-  | An older owner grant, a companion phone, a linked desk, a teammate-only link | no | no | no | no | no | no |
+  | Seat on the worked-on desk | Deny | Allow once, or for a time | End a time | Always allow | The setting | Recent activity | What runs now, Stop |
+  |---|---|---|---|---|---|---|---|
+  | The desk's own window | yes | yes | yes | yes | yes | yes | yes |
+  | The person's phone | yes | yes | yes | yes | yes | yes | no |
+  | A desktop of the Space opening it as owner, the asking desk's included | yes | yes | yes | yes | yes | yes | no |
+  | An older owner grant, a companion phone, a linked desk, a teammate-only link | no | no | no | no | no | no | no |
+
+- Allowed for a time (15 minutes, 1 hour, 8 hours or 1 day) is off by
+  default and given only by an answer to a card. It names one teammate of
+  one desk under the admission of both desks the card was raised on, and
+  the reach the card showed: the same teammate asking for Whole machine
+  after an answer for its own folder raises a card. The worked-on desk
+  holds it in memory and checks it at each request and again before the
+  operation starts, so a restart forgets it and a teammate, its desk or a
+  peer cannot extend it. A change of the setting, a Deny to that
+  teammate, its leaving the roster, a new admission, or End in Settings
+  ends it; End also stops what that teammate runs. Running out of time
+  starts nothing more and lets a started operation finish within its own
+  deadline. With the link or the Space's communications off nothing runs
+  under it; back on under the same admissions, the rest of the time
+  stands.
+- The one list of waiting cards gives no seat anything new. A window or
+  phone reads and answers each card on the desk that holds it, over the
+  seat it already has there, with that desk's own checks; no desk relays
+  another's card.
 
   One guard stays from Beta 5: nothing running as a teammate answers. A
   teammate has no tool that answers a card or changes the setting, and
@@ -6328,7 +6349,10 @@ model would choose to use the tools.
   folder, so Allow once for a command is trust in that command, and one
   permitted command can set the desk to Always allow. Always allow
   covers every later operation of every teammate unseen, and a desk
-  joining the Space later is covered too. The desk verifies the peer
+  joining the Space later is covered too. A time allowed covers every
+  later operation of one teammate unseen until it ends, up to a day; with
+  Whole machine that is every command it can run as the desk's user, and
+  what it changes outlives the time. The desk verifies the peer
   desk and its admission, not which model or prompt is behind the
   teammate, so a prompt injection on any desk of the Space reaches a
   desk on Always allow. The default, Ask every time, lists every desk
@@ -6346,6 +6370,8 @@ model would choose to use the tools.
 | Every desk starts on Ask every time, a server too, and nothing runs before an answer | `remote/tests/link/members/project/work.rs` `every_desk_starts_on_ask_every_time_a_server_too`; `remote/link/project/work.rs` `every_desk_starts_on_ask_and_a_file_that_is_no_setting_reads_as_never` |
 | Never allow refuses in one sentence, lists nothing, records nothing and ends a waiting card | `remote/tests/link/members/project/work.rs` `never_allow_refuses_in_one_sentence_and_the_desk_is_not_listed` |
 | Ask every time raises one card a teammate; Allow once runs only what it showed, and the next asks again | `remote/tests/link/members/project/work.rs` `ask_every_time_raises_one_card_a_teammate_and_allow_once_runs_only_what_it_showed` |
+| Allowed for a time, one teammate works with no card at the reach the card showed, until it is over; another teammate, and a wider reach, still ask; the setting does not change | `remote/tests/link/members/project/work.rs` `allowed_for_a_time_a_teammate_works_with_no_card_until_it_is_over_and_changes_no_setting`; `remote/tests/link/members/project/reach.rs` `a_time_allowed_in_its_own_folder_lets_nothing_reach_past_it` |
+| End stops what a teammate allowed for a time runs, and a new setting or leaving the roster ends the time | `remote/tests/link/members/project/work.rs` `a_time_ended_early_stops_what_runs_and_a_new_setting_or_leaving_the_roster_ends_it` |
 | Deny refuses what waits, is refused again for a minute with no card, then asks again; nothing denied is recorded | `remote/tests/link/members/project/work.rs` `deny_refuses_what_waits_cools_for_a_minute_and_then_asks_again` |
 | A card nobody answers expires, says so, and counts as a no for the next minute | `remote/tests/link/members/project/work.rs` `a_card_nobody_answers_expires_says_so_and_cools_for_a_minute` |
 | Always allow on the card sets the setting, runs what waits and survives a restart | `remote/tests/link/members/project/work.rs` `always_allow_on_the_card_sets_the_setting_runs_what_waits_and_survives_a_restart` |

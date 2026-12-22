@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { avatarReadOn, type Person } from "../avatars";
-import { type DeskAsk, isTeammateAsk, useDeskAsks, useFullSeats, waitingSources } from "../deskAsks";
+import { type DeskAsk, isTeammateAsk, type PermissionCard, useDeskAsks, useFullSeats, waitingSources } from "../deskAsks";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useWorkAsks, type WorkAsk } from "../deskWork";
 import { activeDeskId } from "../desks";
@@ -8,21 +8,35 @@ import { useSpaceDesks } from "../spaces";
 import type { TranscriptEvent } from "../generated/contract";
 import { dmOf } from "../tape";
 import type { RosterEntry } from "../wire";
-import { type Ask, AskCard, askLine, nextLapse, openAsks } from "./transcript/AskCard";
+import { ElsewhereCard } from "./ElsewhereCard";
+import { type Ask, AskCard, askLine, nextLapse, openAsks, waits } from "./transcript/AskCard";
 import { type AskFace, TeammateAskCard } from "./transcript/Asks";
 import { InboxRows, type InboxRowsContext } from "./transcript/InboxLines";
 import { WorkAskCard } from "./WorkAskCard";
 
 /**
  * One thing waiting on the person in the Needs you line: a card of the
- * open conversation, a teammate's ask from any conversation on any desk
- * the window shows, or a teammate on another desk asking to work on one of them.
+ * open conversation, one of any other conversation on any desk the window
+ * shows (a teammate's ask of another, or any other card), or a teammate on
+ * another desk asking to work on one of them.
  */
-type Waiting = { key: string; ts: number } & ({ kind: "card"; ask: Ask } | { kind: "teammate"; ask: DeskAsk } | { kind: "work"; ask: WorkAsk });
+type Waiting = { key: string; ts: number } & (
+	| { kind: "card"; ask: Ask }
+	| { kind: "teammate"; ask: DeskAsk & { event: PermissionCard } }
+	| { kind: "elsewhere"; ask: DeskAsk }
+	| { kind: "work"; ask: WorkAsk }
+);
 
 /** A teammate's ask to work on a desk, as the collapsed line says it. */
 function workAskLine(ask: WorkAsk): string {
 	return `${ask.ask.name} wants to work on another desk`;
+}
+
+/** Another conversation's card, as the collapsed line says it: whose it is first. */
+function elsewhereLine(ask: DeskAsk, entry: RosterEntry | undefined): string {
+	const name = entry?.persona.name ?? "";
+	const line = askLine(ask.event, name);
+	return name === "" || line.startsWith(name) ? line : `${name}: ${line}`;
 }
 
 /** How long the keys stay dead under a card that slid into an answered one's place, or that changed under them. */
@@ -52,9 +66,9 @@ export type NeedsYouLine = {
 
 /**
  * The Needs you line by the message box (task-577): the open
- * conversation's own cards, and every ask between teammates waiting on any
- * desk in the window (`rosters`, each desk's teammates), oldest first, so
- * an ask is answered from whichever conversation is open. One shows at a
+ * conversation's own cards, and every other card waiting on any desk in the
+ * window (`rosters`, each desk's teammates), oldest first, so each is
+ * answered from whichever conversation is open. One shows at a
  * time with "1 of 2" and Next. Which is open is the card, never its place:
  * when it settles the line falls to the first still waiting, and the keys
  * under a card that slid in stay dead a moment, so a second press of an
@@ -69,6 +83,7 @@ export function useNeedsYou({
 	people,
 	askRows,
 	onOpenScreen,
+	onOpenAsk,
 }: {
 	personaId: string;
 	ownerName: string;
@@ -78,15 +93,11 @@ export function useNeedsYou({
 	people?: ReadonlyMap<string, Person> | undefined;
 	askRows: InboxRowsContext;
 	onOpenScreen?: (() => void) | undefined;
+	/** Opens the conversation another teammate's card is in, on its desk. */
+	onOpenAsk?: ((ask: DeskAsk) => void) | undefined;
 }): NeedsYouLine {
 	/* A card with a time limit stops waiting when it runs out, tape or no tape. */
 	const [clock, setClock] = useState(() => Date.now());
-	const lapseAt = nextLapse(events, clock);
-	useEffect(() => {
-		if (lapseAt === undefined) return;
-		const timer = setTimeout(() => setClock(Date.now()), Math.min(Math.max(lapseAt - Date.now(), 0) + 5, 2 ** 31 - 1));
-		return () => clearTimeout(timer);
-	}, [lapseAt]);
 	const own = useMemo(() => openAsks(events, clock).filter((ask) => !isTeammateAsk(ask)), [events, clock]);
 	/* The conversations to read: those with a card waiting, on desks this window has a
 	 * desk or owner seat on (`useFullSeats` says why not a companion's), and always the
@@ -101,7 +112,18 @@ export function useNeedsYou({
 		],
 		[rosters, fullSeats, openDesk, personaId, desks],
 	);
-	const teammates = useDeskAsks(sources);
+	const everywhere = useDeskAsks(sources);
+	const lapseAt = nextLapse([...events, ...everywhere.map((ask) => ask.event)], clock);
+	useEffect(() => {
+		if (lapseAt === undefined) return;
+		const timer = setTimeout(() => setClock(Date.now()), Math.min(Math.max(lapseAt - Date.now(), 0) + 5, 2 ** 31 - 1));
+		return () => clearTimeout(timer);
+	}, [lapseAt]);
+	/* The open conversation's own cards are above already, from the tape it reads. */
+	const others = useMemo(
+		() => everywhere.filter((ask) => waits(ask.event, clock) && (isTeammateAsk(ask.event) || !(ask.deskId === openDesk && ask.thread.kind === "dm" && ask.thread.key === personaId))),
+		[everywhere, clock, openDesk, personaId],
+	);
 	/* A teammate's ask to work on a desk is that desk's own card too, read from every desk in the Space this window may answer it on. */
 	const allDesks = useMemo(() => desks.map((desk) => desk.id), [desks]);
 	const workAsks = useWorkAsks(allDesks);
@@ -113,10 +135,14 @@ export function useNeedsYou({
 		() =>
 			[
 				...own.map((ask): Waiting => ({ kind: "card", key: ask.id, ts: ask.ts, ask })),
-				...teammates.map((ask): Waiting => ({ kind: "teammate", key: ask.key, ts: ask.event.ts, ask })),
+				...others.map((ask): Waiting =>
+					isTeammateAsk(ask.event)
+						? { kind: "teammate", key: ask.key, ts: ask.event.ts, ask: { ...ask, event: ask.event } }
+						: { kind: "elsewhere", key: ask.key, ts: ask.event.ts, ask },
+				),
 				...workShown.map((ask): Waiting => ({ kind: "work", key: ask.key, ts: ask.ts, ask })),
 			].sort((a, b) => a.ts - b.ts),
-		[own, teammates, workShown],
+		[own, others, workShown],
 	);
 
 	/* With nothing left waiting it closes, and does not open by itself for the next one. */
@@ -172,6 +198,7 @@ export function useNeedsYou({
         return desks.some((one) => one.id !== id && deskTagName(one, linkNames) === name) ? `${name} (${id})` : name;
     };
     const deskTag = (deskId: string) => (desks.length > 1 ? deskTagName(desks.find((one) => one.id === deskId), linkNames) : undefined);
+	const entryOf = (ask: DeskAsk) => rosters[ask.deskId]?.find((entry) => entry.persona.id === ask.personaId);
 	const faceOf = (deskId: string, personaId: string): AskFace | undefined => {
 		// A teammate of a linked desk is `deskId/personaId`: its picture is that desk's, when the window shows it.
 		const at = personaId.indexOf("/");
@@ -212,7 +239,7 @@ export function useNeedsYou({
 						<TeammateAskCard
 							key={shown.key}
 							deskId={shown.ask.deskId}
-							personaId={shown.ask.personaId}
+							thread={shown.ask.thread}
 							event={shown.ask.event}
 							desk={deskTag(shown.ask.deskId)}
 							faces={{
@@ -220,6 +247,8 @@ export function useNeedsYou({
 								to: faceOf(shown.ask.deskId, shown.ask.event.teammateAsk?.toId ?? ""),
 							}}
 						/>
+					) : shown.kind === "elsewhere" ? (
+						<ElsewhereCard key={shown.key} ask={shown.ask} entry={entryOf(shown.ask)} desk={deskTag(shown.ask.deskId)} onOpen={onOpenAsk} />
 					) : (
 						<InboxRows.Provider value={askRows}>
 							<AskCard key={shown.key} ask={shown.ask} personaId={personaId} thread={dmOf(personaId)} ownerName={ownerName} ownerHash={ownerHash} onOpenScreen={onOpenScreen} people={people} />
@@ -242,7 +271,7 @@ export function useNeedsYou({
 								? `${waiting.length} things need you`
 								: shown !== null
 									? "Needs you"
-									: `Needs you · ${first.kind === "work" ? workAskLine(first.ask) : first.kind === "teammate" ? askLine(first.ask.event, ownerName) : askLine(first.ask, ownerName)}`,
+									: `Needs you · ${first.kind === "work" ? workAskLine(first.ask) : first.kind === "teammate" ? askLine(first.ask.event, ownerName) : first.kind === "elsewhere" ? elsewhereLine(first.ask, entryOf(first.ask)) : askLine(first.ask, ownerName)}`,
 					},
 					sleeping: false as const,
 					open: shown !== null,

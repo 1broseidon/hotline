@@ -302,6 +302,7 @@ async fn a_link_a_companion_and_a_teammate_never_answer_set_or_read_a_servers_wo
         ("desks.answer", json!({"ask": card.id, "answer": "always"})),
         ("desks.answer", json!({"ask": card.id, "answer": "once"})),
         ("desks.work", json!({"mode": "always"})),
+        ("desks.work", json!({"end": "x"})),
         ("desks.work", json!({})),
         ("desks.activity", json!({})),
     ] {
@@ -318,6 +319,7 @@ async fn a_link_a_companion_and_a_teammate_never_answer_set_or_read_a_servers_wo
     for (cmd, params) in [
         ("desks.answer", json!({"ask": card.id, "answer": "once"})),
         ("desks.work", json!({"mode": "always"})),
+        ("desks.work", json!({"end": "x"})),
         ("desks.work", json!({})),
         ("desks.activity", json!({})),
     ] {
@@ -812,6 +814,7 @@ async fn a_replaced_admission_cannot_commit_an_in_flight_decision_or_receive_wor
             .answer_work_as(&card.id, DeskAnswer::Always, "stale", Some(&seat))
             .is_err()
     );
+    assert!(t.studio.remote.end_allowed("x", Some(&seat)).is_err());
     assert_eq!(t.studio.remote.work_here(None).unwrap(), DeskMode::Ask);
     assert_eq!(t.studio.remote.work_phones().len(), 0);
     t.studio.remote.sleep_through_ask(&card.id);

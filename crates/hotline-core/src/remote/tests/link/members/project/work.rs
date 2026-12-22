@@ -1,5 +1,5 @@
 //! "Teammates on other desks can work here", over a real sealed link: the
-//! one setting, the card it raises on Ask every time, and its three answers.
+//! one setting, the card it raises on Ask every time, and its answers.
 use super::*;
 use crate::hands::{
     CHANGE_TOO_LONG, COMMAND_TOO_LONG, WORK_COOLING, WORK_DENIED, WORK_LEFT, WORK_OFF_SHOWN,
@@ -164,6 +164,108 @@ async fn ask_every_time_raises_one_card_a_teammate_and_allow_once_runs_only_what
     assert_eq!(t.ran(), "xyx");
     assert_eq!(t.mode(), DeskMode::Ask);
     assert!(!t.studio.root.path().join(SETTING).exists());
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn allowed_for_a_time_a_teammate_works_with_no_card_until_it_is_over_and_changes_no_setting()
+{
+    let t = Trial::new().await;
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    let first = spawn(&tools, t.run(APPEND));
+    let card = t.card().await;
+    let second = spawn(&tools, t.run(APPEND));
+    until("the second ask joined the card", || {
+        t.cards().first().is_some_and(|card| card.more == 1)
+    })
+    .await;
+    // What waits runs, and so does the next with no card.
+    t.studio
+        .remote
+        .answer_work(&card.id, DeskAnswer::Minutes15, "Ada's phone")
+        .unwrap();
+    assert!(first.await.unwrap().is_ok());
+    assert!(second.await.unwrap().is_ok());
+    assert!(tools.desk(&t.run(APPEND)).await.is_ok());
+    assert_eq!((t.ran().as_str(), t.cards()), ("xxx", vec![]));
+    assert_eq!(
+        t.answer(&card.id, DeskAnswer::Once),
+        Err("Ada's phone answered this already: Allow for 15 minutes.".to_owned())
+    );
+    // The setting is what it was, and says who may work until when.
+    let work = t.studio.remote.desk_work(None, "Studio").unwrap();
+    assert_eq!(work.mode, DeskMode::Ask);
+    assert!(!t.studio.root.path().join(SETTING).exists());
+    let [allowed] = work.allowed.as_slice() else {
+        panic!("{:?}", work.allowed)
+    };
+    assert_eq!(
+        (
+            allowed.persona_id.as_str(),
+            allowed.name.as_str(),
+            allowed.by.as_str()
+        ),
+        ("bob", "Bob", "Ada's phone")
+    );
+    let left = allowed.until - crate::session::now_ms();
+    assert!((14 * 60_000..=15 * 60_000).contains(&left), "{left}");
+    // Over: a card again, and nothing listed.
+    t.studio.remote.allowances_over();
+    let asked = spawn(&tools, t.run(APPEND));
+    let next = t.card().await;
+    assert_eq!(t.ran(), "xxx");
+    assert_eq!(
+        t.studio.remote.desk_work(None, "Studio").unwrap().allowed,
+        []
+    );
+    t.answer(&next.id, DeskAnswer::Deny).unwrap();
+    assert!(asked.await.unwrap().is_err());
+    t.home.room.cancel("bob").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_time_ended_early_stops_what_runs_and_a_new_setting_or_leaving_the_roster_ends_it() {
+    let t = Trial::new().await;
+    let tools = t.begin().await;
+    assert!(t.listed(&tools).await);
+    let allow = async || {
+        let asked = spawn(&tools, t.run(APPEND));
+        t.answer(&t.card().await.id, DeskAnswer::Hours8).unwrap();
+        assert!(asked.await.unwrap().is_ok());
+    };
+    let allowed = || t.studio.remote.desk_work(None, "Studio").unwrap().allowed;
+    // Ended early: the command it has running stops, and the next asks.
+    allow().await;
+    let slow = spawn(&tools, t.run(SLOW));
+    t.running().await;
+    t.studio.remote.end_allowed("not-one", None).unwrap();
+    assert_eq!(allowed().len(), 1);
+    t.studio
+        .remote
+        .end_allowed(&allowed()[0].id.clone(), None)
+        .unwrap();
+    assert!(slow.await.unwrap().is_err());
+    assert_eq!(allowed(), []);
+    // Any change of the setting ends it, back to Ask every time included.
+    allow().await;
+    t.studio.remote.work_here(Some(DeskMode::Always)).unwrap();
+    t.studio.remote.work_here(Some(DeskMode::Ask)).unwrap();
+    assert_eq!(allowed(), []);
+    // Ended between being let through and its start, it does not start.
+    allow().await;
+    let ran = t.ran();
+    let remote = t.studio.remote.clone();
+    t.studio.remote.when_admitted(move || {
+        remote.allowances_over();
+    });
+    assert!(tools.desk(&t.run(APPEND)).await.is_err());
+    assert_eq!(t.ran(), ran);
+    t.studio.remote.when_admitted(|| {});
+    // Gone from its desk's roster, it has no time left when it is back.
+    allow().await;
+    t.studio.remote.roster_without(&id(&t.home), "bob");
+    assert_eq!(allowed(), []);
     t.home.room.cancel("bob").unwrap();
 }
 

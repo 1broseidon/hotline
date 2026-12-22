@@ -44,6 +44,7 @@ import { deskTagName, useLinkNames } from "./deskLinks";
 import { useCalm, windowUp } from "./calm";
 import { cachedRoster, keepRoster, stopWatches, syncWatches, useBackgroundRosters, useBackgroundUnread, useLocalRestartRoster } from "./deskWatch";
 import { ServerFiles } from "./components/ServerFiles";
+import type { DeskAsk } from "./deskAsks";
 import { useSaved } from "./useSaved";
 import { openOnDesk, useNavigation } from "./useNavigation";
 import { useSeen } from "./useSeen";
@@ -408,6 +409,18 @@ export function App() {
 			pickedFromMenu();
 		},
 		[select, setThread, pickedFromMenu],
+	);
+
+	/* A card in Needs you from another conversation: its teammate, on its desk, and the thread it is in where the window stays on this one. */
+	const openAsk = useCallback(
+		(ask: DeskAsk) => {
+			if (ask.thread.kind !== "dm" && ask.deskId === activeDeskId()) openTeammateThread(ask.personaId, { thread: ask.thread });
+			else {
+				select(ask.personaId, ask.deskId);
+				if (ask.deskId === activeDeskId()) setThread(null);
+			}
+		},
+		[openTeammateThread, select, setThread],
 	);
 
 	/* A turn's path and steps are a page of the menu: its caption opens it
@@ -852,6 +865,7 @@ export function App() {
 						onOpenThread={openThread}
 						onOpenThreadList={openThreadList}
 						onOpenInboxItem={openInboxItem}
+						onOpenAsk={chatWindow === null ? openAsk : undefined}
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}

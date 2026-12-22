@@ -392,6 +392,12 @@ pub enum Command {
     /// after removing every team link.
     #[serde(rename = "spaces.leave")]
     SpacesLeave { id: String },
+    /// Take the phone that asks out of the named Space. It names no key:
+    /// the one its channel proved is the one that goes. A phone signs
+    /// nothing, so a desktop of the Space signs its leaving; a server
+    /// cannot, and refuses. The Space's own phone alone.
+    #[serde(rename = "spaces.leave_phone")]
+    SpacesLeavePhone { id: String },
     #[serde(rename = "spaces.pair_phone")]
     SpacesPairPhone {
         id: String,
@@ -542,6 +548,11 @@ pub enum Command {
     DesksWork {
         #[serde(default)]
         mode: Option<DeskMode>,
+        /// Ends a [`DeskAllowance`](crate::DeskAllowance) by its id before
+        /// its time, with what that teammate has running here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        end: Option<String>,
     },
     /// Answers the card a teammate's ask raised, from any of the seats
     /// that may set `desks.work`; `always` sets it to Always allow. The

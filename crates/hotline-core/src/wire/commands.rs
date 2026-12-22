@@ -398,8 +398,11 @@ pub(crate) async fn run(
         Command::DesksAccess {} => Ok(json!(remote(parts)?.desk_access()?)),
         // Here only from this desk's own seat: an owner's seat comes with
         // its device, which says who chose (`wire/socket.rs`).
-        Command::DesksWork { mode } => {
+        Command::DesksWork { mode, end } => {
             let target = remote(parts)?;
+            if let Some(end) = end {
+                target.end_allowed(&end, None)?;
+            }
             Ok(json!(target.desk_work(mode, &target.local_work_setter())?))
         }
         Command::DesksAnswer { ask, answer } => {
@@ -458,6 +461,7 @@ pub(crate) async fn run(
         }
         Command::MobilePrompt { .. }
         | Command::MobileAttachment { .. }
+        | Command::SpacesLeavePhone { .. }
         | Command::MobilePushRegister { .. } => Err("This command requires a paired phone.".into()),
         Command::MobilePersonaCreate {
             request_id,

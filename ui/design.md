@@ -710,7 +710,9 @@ there is one, and never in the row.
   A group's one key ("Add desk", "Add phone") is a small secondary key at
   that edge, and groups carry no count. A device row leads with its kind
   (computer, server, phone) in a 28px tile with the state dot on its
-  corner, and says one thing under its name. A page that names something
+  corner, and says one thing under its name. A phone has no dot and no
+  line: whether its app is open this minute is nothing to act on, so only
+  one that must be linked again says so. A page that names something
   you can rename takes the name as its title, renamed in place (a quiet
   pencil after it at rest); the Space page has no Name group. A detail
   page's head is the back link, the title, one quiet status line and Open
@@ -763,8 +765,16 @@ there is one, and never in the row.
   Always allow sentence is the one use.
   The card is the linked desk's ask card (`data-kind="desk-ask"` shares
   its rules): the headline with both names bold, the command well, and
-  three keys of equal weight, Deny, Allow once, Always allow. The count
-  of what else waits stands 6px under the well. It waits in the Needs
+  its keys, equal in height and weight: Allow for 15m, whose caret opens
+  the times (Once, 15 minutes, 1 hour, 8 hours, 1 day; picking one
+  answers), then Always and Deny. The key and its caret are one control in
+  two parts (`.split-key`). A teammate allowed for a time is a row under
+  the desk's picker in Settings, "Laszlo on Studio", its reach, end and
+  who gave it on the detail line, with End. The Needs you line also
+  carries the cards of every other conversation on every computer: the
+  teammate and its computer with Open conversation over the card
+  (`.ask-elsewhere`), and only what it asks where the answer is typed or
+  given on a screen. The count of what else waits stands 6px under the well. It waits in the Needs
   you line like every other card. The well takes rows
   (`.ask-command[data-rows]`, `.ask-row`), a command's lines after one
   prompt; a file tool's one line with a plain verb where the prompt

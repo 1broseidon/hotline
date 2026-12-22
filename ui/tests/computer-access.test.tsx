@@ -155,6 +155,23 @@ test("each desk of the Space has the row and picker, read and changed on that de
 	await close();
 });
 
+test("a teammate allowed for a time is a row under the setting, with until when and who said so, and End ends it on that desk", async () => {
+	const { render, row, press, sent, modes, container, close } = await devices();
+	const until = new Date();
+	until.setHours(23, 59, 0, 0);
+	const allowed = [{ id: "a1", deskId: "studio", personaId: "laszlo", name: "Laszlo", deskName: "Studio", reach: "workspace" as const, until: until.getTime(), by: "George's iPhone" }];
+	modes["powerhouse"] = { ...modes["powerhouse"]!, allowed };
+	await render(row("powerhouse", "powerhouse", "Powerhouse", "server"));
+	const time = () => [...container.querySelectorAll(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === "Laszlo on Studio");
+	expect(time()?.querySelector(".set-row-detail")?.textContent).toMatch(/^Allowed in its own folder until 11:59.* by George's iPhone$/);
+	sent.length = 0;
+	modes["powerhouse"] = { mode: "ask" };
+	await press("End Laszlo’s time on Powerhouse");
+	expect(sent).toEqual([{ desk: "powerhouse", cmd: "desks.work", params: { end: "a1" } }]);
+	expect(time()).toBeUndefined();
+	await close();
+});
+
 test("a desk this window cannot ask shows what it said last, read only, and one sentence why", async () => {
 	// What each said when this window last asked it.
 	localStorage.setItem("hotline.deskWork:powerhouse", "ask");
@@ -348,14 +365,14 @@ test("the card says who wants to work where, shows all that would run, and each 
 	document.body.append(container);
 	const root = createRoot(container);
 	const buttons = () => [...container.querySelectorAll(".card-actions button")].map((key) => key.textContent);
-	const keys = [["Deny", "deny"], ["Allow once", "once"], ["Always allow", "always"]] as const;
+	const keys = [["Allow for 15m", "minutes15"], ["Always", "always"], ["Deny", "deny"]] as const;
 	for (const [index, [words, answer]] of keys.entries()) {
 		const one = { on: LOCAL_DESK, ask: { ...ask, id: `op-${index}`, more: index }, key: `local\u0000desk-ask:op-${index}`, ts: 5 };
 		await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk="Mac Studio" />));
 		expect(container.querySelector(".ask-headline")?.textContent).toBe("Laszlo on Powerhouse wants to work on Mac Studio");
 		expect(container.querySelector(".ask-command .selectable")?.textContent).toBe("git status");
 		expect(container.querySelector(".ask-in")).toBeNull();
-		expect(buttons()).toEqual(["Deny", "Allow once", "Always allow"]);
+		expect(buttons()).toEqual(["Allow for 15m", "", "Always", "Deny"]);
 		expect(container.querySelector(".ask-more")?.textContent).toBe([undefined, "1 more is waiting", "2 more are waiting"][index]);
 		const button = [...container.querySelectorAll("button")].find((key) => key.textContent === words);
 		await act(async () => button!.click());
@@ -373,6 +390,17 @@ test("the card says who wants to work where, shows all that would run, and each 
 		const one = { on, ask: { ...ask, ...changes }, key: `${on}\u0000desk-ask:${JSON.stringify(changes)}`, ts: 6 };
 		await act(async () => root.render(<WorkAskCard key={one.key} ask={one} desk={on === LOCAL_DESK ? "Mac Studio" : "Mac mini"} />));
 	};
+	// The caret holds the other times, once first; the one picked is the answer.
+	const times = { on: LOCAL_DESK, ask: { ...ask, id: "op-times" }, key: "local\u0000desk-ask:op-times", ts: 5 };
+	await act(async () => root.render(<WorkAskCard key={times.key} ask={times} desk="Mac Studio" />));
+	const before = sent.length;
+	await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Allow for how long"]')!.click());
+	const items = [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+	expect(items.map((item) => item.textContent)).toEqual(["Once", "15 minutes", "1 hour", "8 hours", "1 day"]);
+	expect(sent.length).toBe(before);
+	await act(async () => items[3]!.click());
+	await act(async () => new Promise((done) => setTimeout(done, 0)));
+	expect(sent.slice(before)).toEqual([{ desk: LOCAL_DESK, cmd: "desks.answer", params: { ask: "op-times", answer: "hours8" } }]);
 	const unresolved = { on: "mini", ask, key: "unresolved", ts: 7 };
 	await act(async () => root.render(<WorkAskCard ask={unresolved} desk="" />));
 	expect(buttons()).toEqual([]);
@@ -415,8 +443,8 @@ test("the card says who wants to work where, shows all that would run, and each 
 	expect(container.querySelector(".ask-more-lines span")?.textContent).toBe("12 more lines");
 	// A window on another computer offers the same three keys, and answers on the desk the card is about.
 	await show({ id: "far", reach: "workspace", scope: { account: "worker", space: "Sample", server: true } }, "mini");
-	expect(buttons()).toEqual(["Deny", "Allow once", "Always allow"]);
-	await act(async () => [...container.querySelectorAll("button")].find((key) => key.textContent === "Always allow")!.click());
+	expect(buttons()).toEqual(["Allow for 15m", "", "Always", "Deny"]);
+	await act(async () => [...container.querySelectorAll("button")].find((key) => key.textContent === "Always")!.click());
 	expect(container.textContent).toContain("With Whole machine it can run commands as worker");
 	expect(container.textContent).toContain("That includes Hotline’s own keys on this server.");
 	await act(async () => container.querySelectorAll<HTMLButtonElement>(".card-actions button")[1]!.click());

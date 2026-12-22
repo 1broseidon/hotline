@@ -137,8 +137,28 @@ export function answerWork(on: string, ask: string, answer: DeskAnswer): Promise
 	});
 }
 
+/** How long a card's Allow for lets its teammate work, shortest first; the key itself is `ALLOW_FOR`. */
+export const ALLOW_CHOICES: readonly { answer: DeskAnswer; name: string }[] = [
+	{ answer: "once", name: "Once" },
+	{ answer: "minutes15", name: "15 minutes" },
+	{ answer: "hour1", name: "1 hour" },
+	{ answer: "hours8", name: "8 hours" },
+	{ answer: "day1", name: "1 day" },
+];
+
+/** What a press on Allow for itself answers, without opening its menu. */
+export const ALLOW_FOR: DeskAnswer = "minutes15";
+
 /** An answer as a card that was answered elsewhere says it. */
 export function answeredWords(answered: DeskAnswered): string {
-	const words: Record<DeskAnswer, string> = { deny: "Deny", once: "Allow once", always: "Always allow" };
+	const words: Record<DeskAnswer, string> = {
+		deny: "Deny",
+		once: "Allow once",
+		minutes15: "Allow for 15 minutes",
+		hour1: "Allow for 1 hour",
+		hours8: "Allow for 8 hours",
+		day1: "Allow for 1 day",
+		always: "Always allow",
+	};
 	return `${answered.by} answered: ${words[answered.answer]}.`;
 }

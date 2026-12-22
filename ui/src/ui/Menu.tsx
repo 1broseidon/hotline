@@ -392,6 +392,7 @@ export function MenuButton({
 	label,
 	title,
 	pressed,
+	disabled = false,
 	onOpenChange,
 	fit = false,
 	children,
@@ -405,6 +406,7 @@ export function MenuButton({
 	title?: string;
 	/** The key is standing for one of its entries now, as a pressed chip does. */
 	pressed?: boolean;
+	disabled?: boolean;
 	/** Told when the menu opens and closes, for entries that are only worth reading while they can be seen. */
 	onOpenChange?: (open: boolean) => void;
 	children: ReactNode;
@@ -425,6 +427,7 @@ export function MenuButton({
 				aria-haspopup="menu"
 				aria-expanded={open}
 				aria-pressed={pressed}
+				disabled={disabled}
 				onClick={() => setOpen(!open)}
 			>
 				{children}

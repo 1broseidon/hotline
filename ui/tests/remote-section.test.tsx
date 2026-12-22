@@ -296,9 +296,7 @@ describe("Connection and paired devices over the wire", () => {
 	test("device roles and revoke use wire commands", async () => {
 		respond = ({ cmd }) => cmd === "remote.status" ? { ...enabled, devices: [owner, companion] } : enabled;
 		await devices();
-		// Each phone's role is the mono tag after its name.
 		expect(container.querySelectorAll(".set-tag")).toHaveLength(0);
-		expect(text()).toContain("Paired");
 		await openPhone("Test owner");
 		await revoke();
 		expect(calls.at(-1)).toEqual({ cmd: "remote.revoke", params: { deviceId: owner.id } });

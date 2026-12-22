@@ -1,4 +1,4 @@
-import type { Person } from "../../avatars";
+import type { AvatarRead, Person } from "../../avatars";
 import type { ThreadId, TranscriptEvent } from "../../generated/contract";
 import { askerOf, asksSaid, collaborationAsk, ExchangePaused, HumanAction, PasskeyAskCard, Permission, QuietPaused, quietPausedLine } from "./Asks";
 import { CookieAskCard } from "./CookieAskCard";
@@ -96,6 +96,8 @@ export function AskCard(props: {
 	ownerName: string;
 	/** The teammate's picture, for the face on the card. */
 	ownerHash?: string | undefined;
+	/** Where to read that picture, when it is not the desk on screen's. */
+	ownerRead?: AvatarRead | undefined;
 	onOpenScreen?: (() => void) | undefined;
 	/** The team by id, to name the colleague whose message prompted the card. */
 	people?: ReadonlyMap<string, Person> | undefined;
@@ -114,6 +116,7 @@ function AskBody({
 	thread,
 	ownerName,
 	ownerHash,
+	ownerRead,
 	onOpenScreen,
 }: {
 	ask: Ask;
@@ -121,9 +124,10 @@ function AskBody({
 	thread: ThreadId;
 	ownerName: string;
 	ownerHash?: string | undefined;
+	ownerRead?: AvatarRead | undefined;
 	onOpenScreen?: (() => void) | undefined;
 }) {
-	const who = { id: personaId, name: ownerName, hash: ownerHash };
+	const who = { id: personaId, name: ownerName, hash: ownerHash, read: ownerRead };
 	switch (ask.kind) {
 		case "permission":
 			return <Permission thread={thread} event={ask} who={who} />;

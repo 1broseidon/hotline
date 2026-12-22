@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SecretUseAnswer, SecretUseStatus, TranscriptEvent } from "../../generated/contract";
-import { askKey, useAnswer } from "../../answering";
-import { wire } from "../../wire";
+import { useAnswer } from "../../answering";
+import { useCardDesk } from "../../cardDesk";
 import { SettledAsk } from "./Asks";
 import { openSiteScreen } from "../RemoteBrowser";
 
@@ -34,7 +34,8 @@ function FinishSigningIn({ event, teammate }: { event: Extract<TranscriptEvent, 
 }
 
 function UseAsk({ event, teammate }: { event: Extract<TranscriptEvent, { kind: "secret_use_ask" }>; teammate: string }) {
-	const { answering, failure: refusal, answer: send } = useAnswer(askKey(event), event.status !== "pending");
+	const { wire, keyOf } = useCardDesk();
+	const { answering, failure: refusal, answer: send } = useAnswer(keyOf(event), event.status !== "pending");
 	const [expired, setExpired] = useState(Date.now() >= event.expiresAt);
 	useEffect(() => {
 		setExpired(Date.now() >= event.expiresAt);

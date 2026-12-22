@@ -70,7 +70,8 @@ async function draw(props: Props = {}) {
 		root.render(
 			<JobPage
 				title={watch.name}
-				name="Pork Chop"
+				teammate={{ id: "pork", name: "Pork Chop" }}
+				thread={{ kind: "job", key: "ci" }}
 				job={watch}
 				ended={false}
 				events={thread}
@@ -160,6 +161,43 @@ describe("a job's pane", () => {
 		const stopped = [...container.querySelectorAll<HTMLButtonElement>(".job-run-head")][1]!;
 		await act(async () => stopped.click());
 		expect(stopped.closest(".job-run")?.querySelector(".job-run-notice")?.textContent).toContain("Stopped.");
+	});
+
+	test("a run that ended with a card waiting says it needs you and opens on the card, and answered it is a run like any other", async () => {
+		const card = { kind: "human_action", id: "h1", ts: at(19, 47), actionId: "a1", reason: "Post on HN?", question: true, status: "pending" } as const;
+		const asked: TranscriptEvent[] = [
+			...thread.slice(0, 2),
+			card,
+			...thread.slice(2, 4),
+			{ kind: "user", id: "f2", ts: at(19, 51), text: "Fire.", scheduled: { ...firing, quiet: true } },
+			{ kind: "turn", id: "e2", ts: at(19, 52), stopReason: "end_turn" },
+		];
+		await draw({ events: asked, working: false });
+		expect(text(".job-run-head span.truncate")).toEqual(["Run 2 · nothing posted", "Run 1 · needs you"]);
+		expect([...container.querySelectorAll(".job-run")].map((run) => run.hasAttribute("data-open"))).toEqual([false, true]);
+		expect(container.querySelector(".job-run[data-open]")?.textContent).toContain("Post on HN?");
+		expect(button("Yes")).toBeDefined();
+		expect(button("No")).toBeDefined();
+		expect(container.querySelector(".spine-rule .spine-mark")?.hasAttribute("data-blocked")).toBe(true);
+
+		await draw({ events: asked.map((event) => (event === card ? { ...card, status: "done" as const } : event)), working: false });
+		expect(text(".job-run-head span.truncate")).toEqual(["Run 2 · nothing posted", "Run 1 · posted"]);
+		expect(button("Yes")).toBeUndefined();
+	});
+
+	test("a run that works again after it ended, on the answer to its card, says so and then what came of it", () => {
+		const ended: TranscriptEvent[] = [
+			{ kind: "user", id: "f1", ts: 1, text: "Fire.", scheduled: firing },
+			{ kind: "agent", id: "a1", ts: 2, text: "Asked you." },
+			{ kind: "turn", id: "e1", ts: 3, stopReason: "end_turn" },
+		];
+		const answered: TranscriptEvent[] = [...ended, { kind: "agent", id: "a2", ts: 4, text: "Posted it." }];
+		expect(jobRuns(answered, true).map((run) => [run.state, run.found])).toEqual([["working", "Posted it."]]);
+		const over: TranscriptEvent[] = [...answered, { kind: "turn", id: "e2", ts: 5, stopReason: "end_turn" }];
+		expect(jobRuns(over, false).map((run) => [run.state, run.found])).toEqual([["posted", "Posted it."]]);
+		// Words that come late to a stopped run do not make it one that posted.
+		const stopped: TranscriptEvent[] = [ended[0]!, { kind: "turn", id: "e1", ts: 3, stopReason: "cancelled" }, answered[3]!];
+		expect(jobRuns(stopped, false).map((run) => run.state)).toEqual(["stopped"]);
 	});
 
 	test("a run that failed opens to its failure as the conversation says it, the report behind Details, and the main conversation says it the same", async () => {

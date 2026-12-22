@@ -1,4 +1,6 @@
 import type { Calendar, ScheduleEntry, TranscriptEvent } from "./generated/contract";
+import type { Ask } from "./components/transcript/AskCard";
+import { isCard } from "./deskAsks";
 import type { Step } from "./scheduledRuns";
 
 /*
@@ -24,6 +26,8 @@ export type JobRun = {
 	/** Notices said on the thread while it ran: a skipped firing, a stop. */
 	notices: { id: string; text: string; failed: boolean }[];
 	steps: Step[];
+	/** The cards it asked the person with, answered or not: a run can end with one still waiting. */
+	asks: Ask[];
 };
 
 /** A step that put something in the person's chat: `post_to_chat`, `send_file`, as the desk's words for them say. */
@@ -55,6 +59,7 @@ export function jobRuns(events: TranscriptEvent[], working: boolean): JobRun[] {
 				found: "",
 				notices: [],
 				steps: [],
+				asks: [],
 				quiet: event.scheduled?.quiet === true,
 				firing,
 				ended: false,
@@ -64,6 +69,17 @@ export function jobRuns(events: TranscriptEvent[], working: boolean): JobRun[] {
 		}
 		const run = runs[runs.length - 1];
 		if (run === undefined) continue;
+		if (isCard(event)) {
+			run.asks.push(event);
+			continue;
+		}
+		// It works again after it ended: the person answered its card, or what it waited on came back.
+		// Events name no run, so work on an older run's answer is the newest run's. A stopped or failed run stays so.
+		if (run.ended && run.state === "done" && (event.kind === "thought" || event.kind === "tool" || event.kind === "agent")) {
+			run.ended = false;
+			run.state = "working";
+			run.said = [];
+		}
 		switch (event.kind) {
 			case "thought":
 				run.steps.push(event);

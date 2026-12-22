@@ -188,6 +188,6 @@ export function useDeskAsks(sources: readonly AskSource[]): DeskAsk[] {
 /** The kinds of event a person answers. */
 const CARDS: ReadonlySet<string> = new Set<Ask["kind"]>(["permission", "human_action", "credential_ask", "passkey_ask", "secret_use_ask", "cookie_ask", "exchange_paused", "quiet_paused"]);
 
-function isCard(event: TranscriptEvent): event is Ask {
+export function isCard(event: TranscriptEvent): event is Ask {
 	return CARDS.has(event.kind);
 }

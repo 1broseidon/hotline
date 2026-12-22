@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import type { ScheduleEntry, ThreadSummary, TranscriptEvent } from "../../generated/contract";
+import type { ScheduleEntry, ThreadId, ThreadSummary, TranscriptEvent } from "../../generated/contract";
 import { ChevronDownIcon, ChevronRightIcon } from "../../icons";
 import { type JobRun, countdown, jobRuns, postingWords, scheduleWords, timeOfDay } from "../../jobRuns";
 import { firstLine } from "../../room";
@@ -10,17 +10,19 @@ import { powersOf, withoutWords } from "../../dock";
 import { ErrorCard } from "../ErrorCard";
 import { Markdown } from "../Markdown";
 import type { ThreadRef } from "../Transcript";
+import { AskCard, waits } from "../transcript/AskCard";
 import { TrailSteps, useHot } from "../transcript/Trail";
 import { ThreadBand, PaneHead } from "./Pane";
 import { ThreadComposer } from "./ThreadComposer";
-import { Mark, type MarkKind, SectionRule, StateLine, waitsOnPerson } from "./Spine";
+import { Mark, type MarkKind, SectionRule, StateLine } from "./Spine";
 
 /*
  * A job's pane (docs/design/thread-panes.html, tab Job): work the person
  * watches, on a schedule. Its head says what it is and how it stands, then
  * its schedule, when it runs next, counted down, and what it last posted;
  * then its Runs, newest first, each a line on the pane's spine that opens to
- * what it found and its steps, the one running open and live. The band has Stop while a run is running and End job while the job
+ * what it found, the cards it asked with and its steps, the one running open
+ * and live, and one with a card still waiting open on it. The band has Stop while a run is running and End job while the job
  * lives, and Remove once it has ended, which takes it off the list. There is no Run now: the desk has no command that fires a job
  * early, and a key that does nothing is not drawn.
  */
@@ -61,7 +63,8 @@ export function JobPane({
 	return (
 		<JobPage
 			title={job?.name ?? row?.title ?? open.title ?? "Job"}
-			name={teammate.name}
+			teammate={teammate}
+			thread={id}
 			job={job}
 			ended={ended}
 			events={events}
@@ -81,7 +84,8 @@ export function JobPane({
 /** The job as drawn: the band, the head, its next run and last post, its runs, and the composer the caller hands in. */
 export function JobPage({
 	title,
-	name,
+	teammate,
+	thread,
 	job,
 	ended,
 	events,
@@ -97,7 +101,9 @@ export function JobPage({
 	now: fixedNow,
 }: {
 	title: string;
-	name: string;
+	teammate: { id: string; name: string };
+	/** The job's own thread, where its cards are answered. */
+	thread: ThreadId;
 	job: ScheduleEntry | undefined;
 	ended: boolean;
 	events: TranscriptEvent[];
@@ -124,7 +130,7 @@ export function JobPage({
 	// A last run that sent a colleague something waits for the reply with no run to come: the state line says on whom.
 	const waitingOn = !ended && !working && job?.awaiting !== undefined ? job.awaiting.join(", ") : undefined;
 	return (
-		<section className="dock-page" aria-label={`Job of ${name}: ${title}`}>
+		<section className="dock-page" aria-label={`Job of ${teammate.name}: ${title}`}>
 			<ThreadBand title={title} kind={threadFamily("job")} state={ended ? "ended" : working ? "running" : "scheduled"} onBack={onBack}>
 				{working && (
 					<button type="button" className="control btn-quiet px-2 text-sm" title="Stop this run" onClick={onStop}>
@@ -152,11 +158,11 @@ export function JobPage({
 				]}
 			/>
 			{without !== "" && <p className="dock-note selectable">{without}</p>}
-			<SectionRule title="Runs" count={runs.length} status={working ? (waitsOnPerson(events, runs[0]?.ts ?? 0) ? "blocked" : "live") : ended ? "stopped" : undefined} />
+			<SectionRule title="Runs" count={runs.length} status={runs.some((run) => asking(run, now)) ? "blocked" : working ? "live" : ended ? "stopped" : undefined} />
 			<div className="pane-stream">
 				<ol className="job-runs spine-list" aria-label="Runs">
 					{runs.map((run) => (
-						<RunSection key={run.id} run={run} numbered={!more} />
+						<RunSection key={run.id} run={run} numbered={!more} asks={asking(run, now)} teammate={teammate} thread={thread} />
 					))}
 				</ol>
 				{runs.length === 0 && <p className="dock-note px-0">No runs yet.</p>}
@@ -198,6 +204,11 @@ const STATE_WORDS: Record<JobRun["state"], string> = {
 	failed: "failed",
 };
 
+/** Whether a card the run asked the person with still waits, though the run itself may have ended. */
+function asking(run: JobRun, now: number): boolean {
+	return run.asks.some((ask) => waits(ask, now));
+}
+
 /** What a run is called on its line: its number among the firings, or the person's line that opened it. */
 function runName(run: JobRun, numbered: boolean): string {
 	if (run.asked !== undefined) return `Message · ${firstLine(run.asked)}`;
@@ -206,20 +217,25 @@ function runName(run: JobRun, numbered: boolean): string {
 
 /**
  * One run as a section: its line says which run, how it stands and when,
- * and opens to what it found and its steps. The run working now opens on
- * arrival and shows its steps as they come.
+ * and opens to what it found, its cards and its steps. The run working now
+ * opens on arrival and shows its steps as they come, and so does one with a
+ * card waiting (`asks`), which says it needs you until it is answered.
  */
-function RunSection({ run, numbered }: { run: JobRun; numbered: boolean }) {
+function RunSection({ run, numbered, asks, teammate, thread }: { run: JobRun; numbered: boolean; asks: boolean; teammate: { id: string; name: string }; thread: ThreadId }) {
 	const live = run.state === "working";
-	const [open, setOpen] = useState(live);
+	const [open, setOpen] = useState(live || asks);
+	// A card that comes while it is folded opens it: the run says it needs you, and that is where.
+	useEffect(() => {
+		if (asks) setOpen(true);
+	}, [asks]);
 	const hot = useHot();
-	const hasBody = run.found !== "" || run.steps.length > 0 || run.notices.length > 0;
+	const hasBody = run.found !== "" || run.steps.length > 0 || run.notices.length > 0 || run.asks.length > 0;
 	return (
 		<li className="job-run" data-state={run.state} data-open={open || undefined}>
 			<button type="button" className="job-run-head" aria-expanded={hasBody ? open : undefined} disabled={!hasBody} onClick={() => setOpen((was) => !was)}>
-				<Mark kind={RUN_MARKS[run.state]} />
+				<Mark kind={asks ? "waiting" : RUN_MARKS[run.state]} blocked={asks} />
 				<span className="min-w-0 truncate">
-					{runName(run, numbered)} · {STATE_WORDS[run.state]}
+					{runName(run, numbered)} · {asks ? "needs you" : STATE_WORDS[run.state]}
 				</span>
 				<span className="job-run-when">{live ? "now" : timeOfDay(run.ts)}</span>
 				{hasBody && (open ? <ChevronDownIcon className="spine-chevron" /> : <ChevronRightIcon className="spine-chevron" />)}
@@ -231,6 +247,9 @@ function RunSection({ run, numbered }: { run: JobRun; numbered: boolean }) {
 							<Markdown text={run.found} />
 						</div>
 					)}
+					{run.asks.map((ask) => (
+						<AskCard key={ask.id} ask={ask} personaId={teammate.id} thread={thread} ownerName={teammate.name} />
+					))}
 					{run.notices.map((notice) =>
 						// A failure reads as the conversation reads it: its title and plain words, the report behind Details.
 						notice.failed ? (

@@ -298,7 +298,8 @@ so the eye learns it once:
   30 min · posts each run" or "posts only what is worth posting", the one
   value that takes a second line rather than lose its end), Next run, Last
   posted, and while its last run waits on a colleague's reply its state line
-  says so ("Waiting on Huck") and Next run is None; a work thread
+  says so ("Waiting on Huck") and Next run is None, and a run with a card
+  waiting on the person says "needs you" and stands open on the card; a work thread
   With, Started; a handoff From, To, Answers. The rest is said by the title
   and the state line. An inbox item has none: who and what ("Goldie to Huck
   · wants work done") stands at the end of its Message heading's rule, or

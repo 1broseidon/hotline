@@ -121,9 +121,14 @@ impl Calls {
     /// The realtime model a front call would speak through: an injected one,
     /// or the one the owner picked in Settings, resolved from the vault.
     pub(crate) fn realtime(&self) -> Option<Arc<dyn Realtime>> {
+        self.realtime_from(&self.room.connected())
+    }
+
+    /// [`Self::realtime`], from what the vault was already read to hold.
+    pub(super) fn realtime_from(&self, connected: &speech::Connected) -> Option<Arc<dyn Realtime>> {
         match &self.injected {
             Some(services) => services.realtime.clone(),
-            None => speech::resolve_front(&self.room.connected(), &self.settings()),
+            None => speech::resolve_front(connected, &self.settings()),
         }
     }
 
@@ -242,23 +247,17 @@ impl Calls {
     }
 
     /// The front calls would open, for `voice.status`.
-    pub(super) fn front_model(&self) -> Option<hotline_contract::VoiceFrontModel> {
-        let realtime = self.realtime()?;
+    pub(super) fn front_model(&self, realtime: &dyn Realtime) -> hotline_contract::VoiceFrontModel {
         let provider = self
             .settings()
             .front
             .map_or(FrontProvider::Grok, |front| front.provider);
-        Some(hotline_contract::VoiceFrontModel {
+        hotline_contract::VoiceFrontModel {
             provider_id: provider.key().into(),
             model_id: realtime.id().model_id,
             voice: self.front_voice(None),
             voices: provider.voices().iter().map(ToString::to_string).collect(),
-        })
-    }
-
-    /// Whether this desk can run a voice front for a call.
-    pub fn front_available(&self) -> bool {
-        self.realtime().is_some()
+        }
     }
 
     /// Microphone audio for a front call's model. Never waits: a front that
@@ -374,7 +373,15 @@ impl Calls {
     }
 
     pub(super) fn required_front(&self) -> Result<Arc<dyn Realtime>, String> {
-        let front = self.realtime().ok_or_else(|| {
+        self.required_front_from(&self.room.connected())
+    }
+
+    /// [`Self::required_front`], from what the vault was already read to hold.
+    pub(super) fn required_front_from(
+        &self,
+        connected: &speech::Connected,
+    ) -> Result<Arc<dyn Realtime>, String> {
+        let front = self.realtime_from(connected).ok_or_else(|| {
             match self.settings().front.map(|front| front.provider) {
                 Some(FrontProvider::GptLive) => {
                     "The realtime voice needs a ChatGPT sign-in in Settings."

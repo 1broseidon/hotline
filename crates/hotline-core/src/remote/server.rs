@@ -427,7 +427,7 @@ pub(super) async fn sealed_session<S>(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     // The same deadline covers TCP acceptance through both Noise messages.
     let handshake = async {
-        let (private, _) = remote.noise_keys().ok()?;
+        let private = remote.noise_private().await.ok()?;
         let mut noise = sealed::responder(&private).ok()?;
         let Message::Binary(first) = socket.next().await?.ok()? else {
             return None;

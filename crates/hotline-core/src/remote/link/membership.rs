@@ -310,10 +310,6 @@ fn addresses(reach: LinkReach) -> Vec<String> {
 }
 
 impl Remote {
-    fn desk_noise_key(&self) -> Result<String, String> {
-        Ok(URL_SAFE_NO_PAD.encode(self.noise_keys()?.1))
-    }
-
     /// This desk's Space, its member list and this desk's own key, while
     /// the list admits this desk. A desk that was removed, or never joined,
     /// reads nobody as a member.
@@ -321,7 +317,7 @@ impl Remote {
         let log = &self.agents().ok()?.log;
         let space = crate::spaces::stored(log).ok()??;
         let members = list::members(log, &verify).ok()??;
-        let me = self.desk_noise_key().ok()?;
+        let me = self.noise_key().ok()?;
         members.trusts(&me)?;
         Some((space, members, me))
     }
@@ -488,7 +484,7 @@ impl Remote {
         space_id: &str,
     ) -> Result<Standing, String> {
         let members = list::members(&self.agents()?.log, &verify)?;
-        let me = self.desk_noise_key()?;
+        let me = self.noise_key()?;
         let paired_with = relay::paired(&self.root)
             .iter()
             .any(|desk| desk.desk_id == desk_id && desk.desk_key == key);
@@ -1651,8 +1647,8 @@ mod tests {
         crate::spaces::join(&log_b, &space).unwrap();
         let host_id = host.status_desktop_id();
         let peer_id = peer.status_desktop_id();
-        let host_key = host.desk_noise_key().unwrap();
-        let peer_key = peer.desk_noise_key().unwrap();
+        let host_key = host.noise_key().unwrap();
+        let peer_key = peer.noise_key().unwrap();
 
         // Create a window X25519 identity on peer paired with host.
         let (window_priv, window_pub_raw) = sealed::keypair().unwrap();
@@ -1884,8 +1880,8 @@ mod tests {
         crate::spaces::join(&desk_b.log, &space).unwrap();
         let host_id = host.status_desktop_id();
         let peer_id = peer.status_desktop_id();
-        let host_key = host.desk_noise_key().unwrap();
-        let peer_key = peer.desk_noise_key().unwrap();
+        let host_key = host.noise_key().unwrap();
+        let peer_key = peer.noise_key().unwrap();
 
         let (window_priv, window_pub_raw) = sealed::keypair().unwrap();
         let window_pub = URL_SAFE_NO_PAD.encode(window_pub_raw);
@@ -2082,8 +2078,8 @@ mod tests {
         let space = crate::spaces::ensure(&desk_a.log).unwrap();
         crate::spaces::join(&desk_b.log, &space).unwrap();
         let peer_id = peer.status_desktop_id();
-        let peer_key = peer.desk_noise_key().unwrap();
-        let host_key = host.desk_noise_key().unwrap();
+        let peer_key = peer.noise_key().unwrap();
+        let host_key = host.noise_key().unwrap();
         host.found_members().unwrap();
         host.admit_member(peer.member_subject().unwrap()).unwrap();
         host.remove_member(&peer_key, false).unwrap();
@@ -2213,8 +2209,8 @@ mod tests {
         crate::spaces::join(&desk_b.log, &space).unwrap();
         let host_id = host.status_desktop_id();
         let peer_id = peer.status_desktop_id();
-        let host_key = host.desk_noise_key().unwrap();
-        let peer_key = peer.desk_noise_key().unwrap();
+        let host_key = host.noise_key().unwrap();
+        let peer_key = peer.noise_key().unwrap();
 
         let (window_priv, window_pub_raw) = sealed::keypair().unwrap();
         let window_pub = URL_SAFE_NO_PAD.encode(window_pub_raw);

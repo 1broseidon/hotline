@@ -30,19 +30,54 @@ pub(super) const SLOW: Duration = Duration::from_mins(5);
 /// over: one that opens and drops at once is a desk failing, not returning.
 pub(super) const STOOD: Duration = Duration::from_secs(10);
 
+/// How long after a failed dial an owner session dials again when it hears
+/// that desk ([`heard`]). A linked desk opens and closes its channels at
+/// will, so hearing it never has it dialled more often than this.
+pub(super) const HEARD_AFTER: Duration = Duration::from_secs(10);
+
+/// Desk ids said to whoever in this process waits to dial them.
+type Said = tokio::sync::broadcast::Sender<String>;
+
 /// The desks this process has just reached, by id: an owner session that
 /// opened says so here, and a link dialer waiting out its slow cadence to
 /// the same desk dials now instead (security review L5). Only a wait is cut
 /// short; nothing is dialled that was not going to be.
-fn reached_desks() -> &'static tokio::sync::broadcast::Sender<String> {
-    static REACHED: std::sync::OnceLock<tokio::sync::broadcast::Sender<String>> =
-        std::sync::OnceLock::new();
+fn reached_desks() -> &'static Said {
+    static REACHED: std::sync::OnceLock<Said> = std::sync::OnceLock::new();
     REACHED.get_or_init(|| tokio::sync::broadcast::channel(16).0)
+}
+
+/// The desks whose link to this one has just opened, whichever dialled it:
+/// the other way round from [`reached_desks`], for the owner session. The
+/// link dialers never hear it (R2), but an owner session it wakes that opens
+/// wakes them ([`reached`]), so a desk that keeps opening its link and hanging
+/// up has itself dialled about every [`HEARD_AFTER`], and never oftener.
+fn heard_desks() -> &'static Said {
+    static HEARD: std::sync::OnceLock<Said> = std::sync::OnceLock::new();
+    HEARD.get_or_init(|| tokio::sync::broadcast::channel(16).0)
 }
 
 /// An owner session reached `desk_id`.
 pub(super) fn reached(desk_id: &str) {
     let _ = reached_desks().send(desk_id.to_string());
+}
+
+/// The link to `desk_id` opened.
+pub(super) fn heard(desk_id: &str) {
+    let _ = heard_desks().send(desk_id.to_string());
+}
+
+/// Ends when `desk_id` is said; never, if nothing can say so.
+async fn said(said: &mut tokio::sync::broadcast::Receiver<String>, desk_id: &str) {
+    loop {
+        match said.recv().await {
+            Ok(id) if id == desk_id => return,
+            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                return std::future::pending().await;
+            }
+        }
+    }
 }
 
 /// Whoever waits to dial `desk_id`: [`Self::reached`] ends when another
@@ -54,17 +89,22 @@ impl Reach {
         Self(reached_desks().subscribe())
     }
 
-    /// Ends when `desk_id` is reached; never, if nothing can say so.
     pub(super) async fn reached(&mut self, desk_id: &str) {
-        loop {
-            match self.0.recv().await {
-                Ok(id) if id == desk_id => return,
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    return std::future::pending().await;
-                }
-            }
-        }
+        said(&mut self.0, desk_id).await;
+    }
+}
+
+/// An owner session waiting to dial `desk_id`: [`Self::heard`] ends when its
+/// link opens. Taken before the dial, so one that opens during it counts.
+pub(super) struct Heard(tokio::sync::broadcast::Receiver<String>);
+
+impl Heard {
+    pub(super) fn watch() -> Self {
+        Self(heard_desks().subscribe())
+    }
+
+    pub(super) async fn heard(&mut self, desk_id: &str) {
+        said(&mut self.0, desk_id).await;
     }
 }
 

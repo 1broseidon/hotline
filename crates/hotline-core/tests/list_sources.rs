@@ -90,6 +90,14 @@ async fn list_sources_are_read_once_and_results_stay_current() {
     );
     assert_eq!(gets, 1);
     assert_eq!(reads.get(&StreamId::Room), Some(&1));
+    secrets.gets.store(0, Ordering::SeqCst);
+    let hello = client
+        .call("client.hello", json!({"capabilities": []}))
+        .await;
+    assert_eq!(hello["ok"], true, "{hello}");
+    // A desk that dials this one waits on this answer, and each read can be
+    // a slow trip to the keyring.
+    assert_eq!(secrets.gets.load(Ordering::SeqCst), 1);
     for (params, expected) in [
         (json!({}), 7),
         (json!({"personaId":"ada"}), 3),

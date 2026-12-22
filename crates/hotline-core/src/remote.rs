@@ -275,6 +275,9 @@ pub struct Remote {
     home: link::Handoff,
     identity: CredentialFile,
     noise_identity: CredentialFile,
+    /// The public half of it, once it was read: asked for all over, and no
+    /// secret, so it is not a trip to the credential store each time.
+    noise_public: std::sync::OnceLock<String>,
     /// The Ed25519 key this desk signs Space member records with.
     sign_identity: CredentialFile,
     served: Option<ServeOptions>,
@@ -817,6 +820,7 @@ impl Remote {
             root: root.to_path_buf(),
             identity,
             noise_identity,
+            noise_public: std::sync::OnceLock::new(),
             sign_identity,
             served,
             bound,

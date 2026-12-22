@@ -173,6 +173,20 @@ pub(super) struct SpacePhone {
     pub(super) root: bool,
 }
 
+/// The desk's private and public Noise keys.
+type NoiseKeys = ([u8; 32], [u8; 32]);
+
+/// The sealed identity's keys, or `None` before its first use.
+fn stored_noise_keys(
+    file: &crate::credentials::CredentialFile,
+) -> Result<Option<NoiseKeys>, String> {
+    let Some(bytes) = file.read().map_err(message)? else {
+        return Ok(None);
+    };
+    let keys: Keys = serde_json::from_slice(&bytes).map_err(message)?;
+    Ok(Some((keys.private, keys.public)))
+}
+
 impl Remote {
     /// Takes back what `claim_v2` made, because the Noise reply that
     /// confirms it could not be sent: the claimant does not know it is
@@ -256,13 +270,17 @@ impl Remote {
         }
     }
 
-    pub(super) fn noise_keys(&self) -> Result<([u8; 32], [u8; 32]), String> {
+    pub(super) fn noise_keys(&self) -> Result<NoiseKeys, String> {
+        // Read with nothing held: the credential store can be slow, and every
+        // connection takes the state's lock.
+        if let Some(keys) = stored_noise_keys(&self.noise_identity)? {
+            return Ok(keys);
+        }
         // Serialize first-use creation with grant changes. Never replace an
         // unreadable identity: that could make an existing pairing trust a new desk.
         let s = lock(&self.state);
-        if let Some(bytes) = self.noise_identity.read().map_err(message)? {
-            let keys: Keys = serde_json::from_slice(&bytes).map_err(message)?;
-            return Ok((keys.private, keys.public));
+        if let Some(keys) = stored_noise_keys(&self.noise_identity)? {
+            return Ok(keys);
         }
         // A desk this one linked with trusts the key too, and would refuse a
         // new one as the link ending.
@@ -280,6 +298,29 @@ impl Remote {
             .write(&serde_json::to_vec(&Keys { private, public }).map_err(message)?)
             .map_err(message)?;
         Ok((private, public))
+    }
+
+    /// The private key a handshake answers or dials with, read off the
+    /// runtime's own threads: every connection the desk has shares those, and
+    /// a slow credential store held them all up at each new one.
+    pub(super) async fn noise_private(&self) -> Result<[u8; 32], String> {
+        let file = self.noise_identity.clone();
+        let stored = tokio::task::spawn_blocking(move || stored_noise_keys(&file))
+            .await
+            .map_err(message)??;
+        // None yet: made now, as the first use of it.
+        stored
+            .map_or_else(|| self.noise_keys(), Ok)
+            .map(|(private, _)| private)
+    }
+
+    /// This desk's public key, as its Space and its links name it.
+    pub(super) fn noise_key(&self) -> Result<String, String> {
+        if let Some(key) = self.noise_public.get() {
+            return Ok(key.clone());
+        }
+        let key = URL_SAFE_NO_PAD.encode(self.noise_keys()?.1);
+        Ok(self.noise_public.get_or_init(|| key).clone())
     }
 
     pub fn devices(&self) -> Vec<RemoteDevice> {

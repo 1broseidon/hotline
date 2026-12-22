@@ -1771,7 +1771,9 @@ Each protocol checks its own local authorization. An older roster
 can keep delivering messages without offering any of these tools.
 The desk that made the link dials the other's
 `/v2/link`, directly or through its relay, and redials until the link ends
-(quickly at first, every five minutes once the other desk has been away five);
+(quickly at first, every five minutes once the other desk has been away five,
+and at once when a window here reaches that desk; a window waiting to open a
+desk is woken the same way by its link, at most every ten seconds);
 the channel then carries both directions, so a laptop behind NAT is never
 dialled.
 

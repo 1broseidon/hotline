@@ -1,5 +1,47 @@
 use super::*;
 
+/// The hello works out what calls the desk takes from one read of the vault,
+/// and says what the voice page says, whatever is connected, picked or spent.
+#[tokio::test]
+async fn the_hello_offers_the_calls_the_voice_page_does() {
+    let root = tempfile::tempdir().unwrap();
+    let desk = Arc::new(
+        crate::desk::Desk::open_with_voice_services(
+            root.path(),
+            Arc::new(crate::credentials::MemoryStore::default()),
+            None,
+        )
+        .unwrap(),
+    );
+    let calls = desk.parts().voice.unwrap();
+    let voice = |value: Value| {
+        let event = crate::room::room_event("setting", json!({"id": "voice", "value": value}));
+        desk.log.append(&StreamId::Room, &event).unwrap();
+    };
+    assert_eq!(offered(&calls), (false, false), "nothing is connected");
+    // A front picked with no login for it.
+    voice(json!({"front": {"provider": "gpt-live"}}));
+    assert_eq!(offered(&calls), (false, false));
+    assert!(!calls.offers().front);
+    let (login, _dir) = desk.test_vault().begin_login().unwrap();
+    desk.test_vault()
+        .finish_login(&login, realtime::live::PROVIDER_ID, "ChatGPT")
+        .unwrap();
+    assert_eq!(offered(&calls), (true, true));
+    assert!(calls.offers().front);
+    // Calls turned off.
+    voice(json!({"front": {"provider": "off"}}));
+    assert_eq!(offered(&calls), (false, false));
+    // Turn by turn, on a paid key, until the budget is off.
+    voice(json!({"front": {"provider": "turn-by-turn"}}));
+    desk.test_vault()
+        .create("openai", "OpenAI", "sk-voice")
+        .unwrap();
+    assert_eq!(offered(&calls), (true, true));
+    spending(&desk, json!({"voice": {"dayUsd": 0, "monthUsd": 0}}));
+    assert_eq!(offered(&calls), (false, false));
+}
+
 /// A desk with only a ChatGPT login has no pipeline to hear or speak with,
 /// and GPT-Live does both itself: with it picked, a call to a teammate is
 /// offered and starts on the front alone, and losing the front, with

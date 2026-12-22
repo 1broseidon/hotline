@@ -1337,7 +1337,7 @@ where
         // The answer is the desk's, to a question the app asked long ago:
         // it settles the seat's modes and is not passed on, unless the app
         // asked it while the desk was away and waits on it still.
-        let answered = tokio::time::timeout(Duration::from_secs(5), async {
+        let answered = tokio::time::timeout(HELLO_WITHIN, async {
             while let Some(Ok(Message::Text(text))) = socket.next().await {
                 if serde_json::from_str::<Value>(&text).is_ok_and(|v| v["id"].as_i64() == Some(*id))
                 {
@@ -1384,6 +1384,12 @@ pub(super) fn settle_at_drop(
         .collect();
     (failed, waits)
 }
+
+/// How long a desk that has answered the handshake has to say hello, and to
+/// answer ours. It is there, so this waits out a slow one (a small server, a
+/// busy keyring) rather than hang up on it and call it unreachable.
+const HELLO_WITHIN: Duration = Duration::from_secs(20);
+
 impl Client {
     pub fn connect(&self, desk: &PairedDesk) -> Session {
         let (send, outgoing) = tokio::sync::mpsc::channel(64);
@@ -1455,6 +1461,8 @@ impl Client {
                 }
                 moved
             });
+            // Taken before the dial, so a desk heard while it fails counts.
+            let mut heard = super::backoff::Heard::watch();
             let opened = match self.open(&desk, None).await {
                 Err(OpenError::Revoked) => {
                     state.send_replace(State::Revoked);
@@ -1467,7 +1475,7 @@ impl Client {
                 refusals = super::backoff::Refusals::default();
             }
             if let Ok(mut socket) = opened {
-                let hello = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
+                let hello = tokio::time::timeout(HELLO_WITHIN, socket.next()).await;
                 let hello = match hello {
                     Ok(Some(Ok(Message::Text(text)))) => {
                         hello_relay(&text, &desk.desk_id).map(|hello| (text, hello))
@@ -1571,6 +1579,8 @@ impl Client {
                     // Only a connection that stood a while starts the schedule
                     // over: one that said hello and dropped keeps its place.
                     backoff.closed_after(stood_from.elapsed());
+                    // Heard while it stood is old news.
+                    heard = super::backoff::Heard::watch();
                 }
             }
             let said = if not_admitted {
@@ -1590,11 +1600,20 @@ impl Client {
             } else {
                 backoff.failed()
             };
+            let now = tokio::time::Instant::now();
             let sleep = tokio::time::sleep(wait);
             tokio::pin!(sleep);
             loop {
                 tokio::select! {
                     () = &mut sleep => break,
+                    () = heard.heard(&desk.desk_id) => {
+                        // Its link to this desk opened, so it is there: it is
+                        // dialled now, not when the slow schedule comes round.
+                        let soon = now + super::backoff::HEARD_AFTER;
+                        if soon < sleep.deadline() {
+                            sleep.as_mut().reset(soon);
+                        }
+                    }
                     frame = outgoing.recv() => {
                         let Some(frame) = frame else { return; };
                         if let Ok(value) = serde_json::from_str::<Value>(&frame) {

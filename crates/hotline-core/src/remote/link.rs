@@ -843,7 +843,7 @@ impl Remote {
         record: &Record,
         desk: &client::PairedDesk,
     ) -> Result<(client::Connection, Option<u64>), OpenError> {
-        let (private, _) = self.noise_keys()?;
+        let private = self.noise_private().await?;
         #[cfg(test)]
         lock(&self.link_dials).push("dial");
         let client = Client::new(self.store.clone());
@@ -1281,7 +1281,7 @@ where
     };
     let deadline = tokio::time::Instant::now() + STEP_WITHIN;
     let handshake = async {
-        let (private, _) = remote.noise_keys().ok()?;
+        let private = remote.noise_private().await.ok()?;
         let mut noise = sealed::responder(&private).ok()?;
         let Message::Binary(first) = socket.next().await?.ok()? else {
             return None;
@@ -1474,6 +1474,8 @@ async fn session<S>(
         let _ = tokio::time::timeout(STEP_WITHIN, channel.close()).await;
         return;
     };
+    // The window's own connection to this desk, waiting to dial again, dials now.
+    super::backoff::heard(&desk_id);
     // The desk that made the link says where it can be dialled back, to a
     // desk that said it dials back: the address it reaches that desk at —
     // where it is paired with it, or, for a link it made by invitation, the

@@ -45,7 +45,7 @@ fn desk_of(server: bool) -> TestDesk {
 }
 impl TestDesk {
     fn key(&self) -> String {
-        self.remote.member_key().unwrap()
+        self.remote.noise_key().unwrap()
     }
     fn records(&self) -> Vec<SpaceMemberRecord> {
         self.remote.members_answer().unwrap().records

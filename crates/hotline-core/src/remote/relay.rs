@@ -409,7 +409,7 @@ where
     let cancel = lock(&remote.state).cancel.clone();
     let deadline = tokio::time::Instant::now() + ACCEPT_WITHIN;
     let claimed = async {
-        let (private, _) = remote.noise_keys().ok()?;
+        let private = remote.noise_private().await.ok()?;
         let mut noise = sealed::responder(&private).ok()?;
         let Message::Binary(first) = socket.next().await?.ok()? else {
             return None;

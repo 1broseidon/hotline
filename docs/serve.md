@@ -1041,7 +1041,11 @@ starts it over when it closes, so a desk that says hello and drops at once is
 dialled no faster than one that never answers. When the window's own
 connection to a desk opens, that desk's linked-desk dialer, if it is waiting,
 dials at once instead of finishing its wait; one whose dial was still failing
-when it opened dials again as soon as that dial fails. The waits run on the monotonic
+when it opened dials again as soon as that dial fails. The other way round, when
+a desk's link opens, whichever side dialled it, a window's connection waiting to
+dial that desk dials then, at most once in ten seconds. A desk that answers the
+handshake has twenty seconds to say hello, and as long to answer the window's,
+so a slow one is waited for, not called unreachable. The waits run on the monotonic
 clock, which on macOS (`CLOCK_UPTIME_RAW`) stands still while the computer
 sleeps: a wait cut by sleep finishes its remainder after wake.
 It resubscribes for fresh snapshots. The state says `connecting` for the first

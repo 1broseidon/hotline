@@ -422,6 +422,25 @@ impl Seat {
         capabilities
     }
 
+    /// [`Self::capabilities_with`], worked out off the runtime's own threads:
+    /// what the desk's voice can do is read from the OS credential store, and
+    /// a slow one held up every other connection while a hello waited on it.
+    pub(super) async fn capabilities_now(
+        self,
+        parts: &Parts,
+        room: &std::sync::Arc<dyn super::RoomHandle>,
+    ) -> Vec<&'static str> {
+        let (parts, room) = (parts.clone(), room.clone());
+        match tokio::task::spawn_blocking(move || self.capabilities_with(&parts, room.as_ref()))
+            .await
+        {
+            Ok(capabilities) => capabilities,
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            // The desk is closing, and its connections with it.
+            Err(_) => Vec::new(),
+        }
+    }
+
     pub(super) fn capabilities_for(self, parts: &Parts) -> Vec<&'static str> {
         let mut capabilities = self.capabilities();
         // Looking for desks on the network: the local desk's own window, on
@@ -470,19 +489,16 @@ impl Seat {
         if (self.is_owner() || self == Seat::Desk)
             && let Some(voice) = &parts.voice
         {
-            let audio = voice.status().direct_available;
-            let text = voice
-                .status_for(crate::contract::VoiceInputMode::Text)
-                .direct_available;
-            if audio || text {
+            let offers = voice.offers();
+            if offers.audio || offers.text {
                 capabilities.push("voice");
                 capabilities.push("voiceDirectCalls");
                 capabilities.push(crate::voice::LISTEN_WHILE_THINKING);
             }
-            if text {
+            if offers.text {
                 capabilities.push("voiceTextInput");
             }
-            if voice.front_available() {
+            if offers.front {
                 capabilities.push(crate::voice::VOICE_FRONT);
             }
         }

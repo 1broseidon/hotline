@@ -17,7 +17,6 @@ use crate::contract::{
 };
 use crate::linked;
 use crate::members::{self as list, Change, Member, Members, NOT_IN_SPACE};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -126,10 +125,6 @@ fn named(member: &Member) -> SpaceMemberNamed {
 }
 
 impl Remote {
-    pub(super) fn noise_key(&self) -> Result<String, String> {
-        Ok(URL_SAFE_NO_PAD.encode(self.noise_keys()?.1))
-    }
-
     fn space_list(&self) -> Result<Members, String> {
         list::members(&self.agents()?.log, &verify)?.ok_or_else(|| NOT_IN_SPACE.into())
     }

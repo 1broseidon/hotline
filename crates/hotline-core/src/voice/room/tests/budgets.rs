@@ -22,6 +22,7 @@ async fn zero_limits_leave_a_free_voice_ready_and_turn_a_paid_one_off() {
             status.direct_available, ready,
             "subscription {subscription}"
         );
+        assert_eq!(offered(&calls), (ready, ready));
         if !ready {
             assert_eq!(
                 status.unavailable.unwrap(),

@@ -935,6 +935,17 @@ impl Drop for Posted {
     }
 }
 
+/// The calls a desk can take now ([`Calls::offers`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Offers {
+    /// A spoken call to a teammate.
+    pub audio: bool,
+    /// A call to a teammate typed into and spoken back.
+    pub text: bool,
+    /// A voice front could run one.
+    pub front: bool,
+}
+
 pub struct Calls {
     log: Log,
     room: Arc<dyn CallRoom>,
@@ -1153,8 +1164,48 @@ impl Calls {
         self.status_for(VoiceInputMode::Audio)
     }
 
+    /// The calls this desk can take now, as its hello says them. The vault is
+    /// read once: each read is a trip to the OS credential store, which on
+    /// Linux can take a good part of a second, and a desk that dials this one
+    /// waits on the hello before anything else.
+    pub fn offers(&self) -> Offers {
+        if self.settings().calls_off {
+            return Offers {
+                front: self.realtime().is_some(),
+                ..Offers::default()
+            };
+        }
+        let connected = self.room.connected();
+        let realtime = self.realtime_from(&connected);
+        if self.front_selected() {
+            let ready = self.required_front_from(&connected).is_ok();
+            return Offers {
+                audio: ready,
+                text: ready,
+                front: realtime.is_some(),
+            };
+        }
+        let fronted = realtime
+            .as_ref()
+            .is_some_and(|front| self.front_ready(front.as_ref()).is_ok());
+        let direct = |input_mode| {
+            let speech = self.speech_from(&connected, input_mode, None).ok();
+            (speech.is_some() || fronted)
+                && self
+                    .ledger
+                    .ready(&paid_kinds(speech.as_ref(), None))
+                    .is_ok()
+        };
+        Offers {
+            audio: direct(VoiceInputMode::Audio),
+            text: direct(VoiceInputMode::Text),
+            front: realtime.is_some(),
+        }
+    }
+
     pub fn status_for(&self, input_mode: VoiceInputMode) -> VoiceStatus {
-        let mut status = self.pipeline_status(input_mode);
+        let connected = self.room.connected();
+        let mut status = self.pipeline_status(&connected, input_mode);
         if self.settings().calls_off {
             status.capabilities.clear();
             status.available = false;
@@ -1164,7 +1215,7 @@ impl Calls {
             status.live_selected = false;
         }
         if status.live_selected && !self.settings().calls_off {
-            let error = self.required_front().err();
+            let error = self.required_front_from(&connected).err();
             status.direct_available = error.is_none();
             status.available = error.is_none();
             status.unavailable = error;
@@ -1172,11 +1223,16 @@ impl Calls {
         status
     }
 
-    fn pipeline_status(&self, input_mode: VoiceInputMode) -> VoiceStatus {
-        let speech = self.resolve_speech(input_mode, None);
+    fn pipeline_status(
+        &self,
+        connected: &speech::Connected,
+        input_mode: VoiceInputMode,
+    ) -> VoiceStatus {
+        let speech = self.speech_from(connected, input_mode, None);
         // A front takes a call the pipeline could not: it hears and speaks itself.
-        let front = self
-            .realtime()
+        let realtime = self.realtime_from(connected);
+        let front = realtime
+            .as_ref()
             .is_some_and(|front| self.front_ready(front.as_ref()).is_ok());
         let dispatcher = self.dispatcher();
         let budget_error = |assistant: Option<&dyn Dispatcher>| {
@@ -1225,7 +1281,7 @@ impl Calls {
             "voiceTextInput".into(),
             LISTEN_WHILE_THINKING.into(),
         ];
-        if self.front_available() {
+        if realtime.is_some() {
             capabilities.push(VOICE_FRONT.into());
         }
         VoiceStatus {
@@ -1251,7 +1307,7 @@ impl Calls {
                 spent_month_usd,
             },
             replies: Some(self.replies.counts()).filter(|counts| !counts.is_empty()),
-            front: self.front_model(),
+            front: realtime.as_deref().map(|front| self.front_model(front)),
         }
     }
 

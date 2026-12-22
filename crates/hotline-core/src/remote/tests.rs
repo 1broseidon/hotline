@@ -93,6 +93,7 @@ impl Harness {
                     infos: broadcast::channel(16).0,
                     deltas: broadcast::channel(16).0,
                     browser: FakeBrowser::default(),
+                    slow_hello: std::sync::Mutex::new(Duration::ZERO),
                 });
                 handle = Some(room.clone());
                 Agents {
@@ -278,6 +279,8 @@ struct Computered {
     infos: broadcast::Sender<SessionInfo>,
     deltas: broadcast::Sender<StreamDelta>,
     browser: FakeBrowser,
+    /// How long the desk takes over what its hello says.
+    slow_hello: std::sync::Mutex<Duration>,
 }
 
 /// Where a test holds a phone's command half-way, and whether it went on or was dropped.
@@ -622,6 +625,7 @@ impl RoomHandle for Computered {
         self.browser.view()
     }
     fn browser_streams(&self) -> bool {
+        std::thread::sleep(*self.slow_hello.lock().unwrap());
         true
     }
     /// The screen sends one 2 by 2 frame at once, then a pointer message,

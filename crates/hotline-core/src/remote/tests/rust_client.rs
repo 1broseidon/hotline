@@ -572,3 +572,126 @@ async fn a_held_hellos_answer_is_passed_on_once_even_when_the_replay_after_it_fa
     }
     assert_eq!(answers, 1);
 }
+
+/// The desk's hello, and the longest the runtime was held up while it came.
+async fn hello_and_hold_up(session: &mut client::Session) -> (Value, Duration) {
+    let start = std::time::Instant::now();
+    let mut tick = tokio::time::interval(Duration::from_millis(50));
+    let (mut last, mut longest) = (start, Duration::ZERO);
+    loop {
+        tokio::select! {
+            hello = session.incoming.recv() => {
+                longest = longest.max(last.elapsed());
+                return (serde_json::from_str(&hello.unwrap()).unwrap(), longest);
+            }
+            _ = tick.tick() => {
+                longest = longest.max(last.elapsed());
+                last = std::time::Instant::now();
+            }
+        }
+        assert_ne!(
+            *session.state.borrow(),
+            client::State::Unreachable,
+            "gave up after {:?}",
+            start.elapsed()
+        );
+        assert!(start.elapsed() < ANSWER * 2, "no hello");
+    }
+}
+
+/// A desk that is there but slow says hello late, not never: it opens on the
+/// first dial, where it was once hung up on after five seconds, called
+/// unreachable, and left minutes before the next.
+#[tokio::test]
+async fn a_desk_slow_to_say_hello_opens_on_the_first_dial() {
+    let (h, room) = Harness::with_computer().await;
+    let client = client::Client::new(Arc::new(MemoryStore::default()));
+    let invitation = h.remote.pairing_v2(DeviceRole::Owner).unwrap();
+    let desk = client.pair(&invitation.payload, "Laptop").await.unwrap();
+    *room.slow_hello.lock().unwrap() = Duration::from_secs(6);
+    let start = std::time::Instant::now();
+    let mut session = client.connect(&desk);
+    let (hello, longest) = hello_and_hold_up(&mut session).await;
+    assert_eq!(hello["type"], "hello");
+    assert!(start.elapsed() >= Duration::from_secs(6));
+    assert!(longest < Duration::from_secs(2), "held up for {longest:?}");
+}
+
+/// A new connection reads the desk's own key and its providers' from the
+/// credential store. While a slow one answers, nothing else on the desk waits.
+#[tokio::test]
+async fn a_slow_keyring_holds_up_no_other_connection() {
+    let h = Harness::new().await;
+    let client = client::Client::new(Arc::new(MemoryStore::default()));
+    let invitation = h.remote.pairing_v2(DeviceRole::Owner).unwrap();
+    let desk = client.pair(&invitation.payload, "Laptop").await.unwrap();
+    crate::vault::Vault::open_with_store(h.root.path(), h.desk.log.clone(), h.store.clone())
+        .unwrap()
+        .create("openai", "OpenAI", "sk-slow")
+        .unwrap();
+    let (held, holding) = std::sync::mpsc::channel();
+    let store = h.store.clone();
+    let slow = Duration::from_secs(3);
+    let keyring = std::thread::spawn(move || {
+        let _keys = store.0.lock().unwrap();
+        held.send(()).unwrap();
+        std::thread::sleep(slow);
+    });
+    holding.recv().unwrap();
+    let start = std::time::Instant::now();
+    let mut session = client.connect(&desk);
+    let (hello, longest) = hello_and_hold_up(&mut session).await;
+    assert_eq!(hello["type"], "hello");
+    assert!(start.elapsed() + Duration::from_millis(500) > slow);
+    assert!(longest < Duration::from_secs(1), "held up for {longest:?}");
+    keyring.join().unwrap();
+}
+
+/// A desk long away is dialled every five minutes. Its link opening says it
+/// is back, and the window's own connection dials it then; a link that opens
+/// over and over has it dialled no more often than every ten seconds.
+#[tokio::test]
+async fn a_desk_heard_over_its_link_is_dialled_at_once_and_no_more_often_than_allowed() {
+    let h = Harness::new().await;
+    let client = client::Client::new(Arc::new(MemoryStore::default()));
+    let invitation = h.remote.pairing_v2(DeviceRole::Owner).unwrap();
+    let mut desk = client.pair(&invitation.payload, "Laptop").await.unwrap();
+    // Something answers there and hangs up: each dial is seen, and fails.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    desk.url = format!("https://{}", listener.local_addr().unwrap());
+    desk.relay = None;
+    let dials: Arc<std::sync::Mutex<Vec<tokio::time::Instant>>> = Arc::default();
+    let seen = dials.clone();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            seen.lock().unwrap().push(tokio::time::Instant::now());
+            drop(socket);
+        }
+    });
+    tokio::time::pause();
+    let _session = client.connect(&desk);
+    let last = || *dials.lock().unwrap().last().unwrap();
+    let count = || dials.lock().unwrap().len();
+    tokio::time::sleep(Duration::from_hours(1)).await;
+    // A minute into one of the long waits.
+    let before = count();
+    while count() == before {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    tokio::time::sleep(Duration::from_mins(1)).await;
+    let waited = count();
+    backoff::heard("another-desk");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(count(), waited, "another desk's link is not this one's");
+    let heard = tokio::time::Instant::now();
+    backoff::heard(&desk.desk_id);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(count() > waited && last() - heard < Duration::from_secs(2));
+    // It opens its link every second for a minute.
+    let from = count();
+    for _ in 0..60 {
+        backoff::heard(&desk.desk_id);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!((1..=7).contains(&(count() - from)), "{}", count() - from);
+}

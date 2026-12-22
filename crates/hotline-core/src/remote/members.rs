@@ -122,10 +122,6 @@ impl Remote {
         )
     }
 
-    fn member_key(&self) -> Result<String, String> {
-        Ok(URL_SAFE_NO_PAD.encode(self.noise_keys()?.1))
-    }
-
     /// This desk as a record about it says: what it hands an admitting desk,
     /// and what its own admission must name for it to join. A served desk
     /// is a server, which the kind makes a link seat and nothing more.
@@ -133,7 +129,7 @@ impl Remote {
         let name = crate::linked::plain(&desktop_name(), 48);
         Ok(SpaceMemberSubject {
             id: self.status_desktop_id(),
-            key: self.member_key()?,
+            key: self.noise_key()?,
             sign_key: Some(URL_SAFE_NO_PAD.encode(self.signing_key()?.public_key())),
             name: (!name.is_empty()).then_some(name),
             reach: None,
@@ -149,7 +145,7 @@ impl Remote {
     /// key the pairing channel gave.
     pub fn join_proof(&self, space: &str, admitter_key: &str) -> Result<JoinProof, String> {
         let key = self.signing_key()?;
-        let message = join_message(space, &self.member_key()?, admitter_key);
+        let message = join_message(space, &self.noise_key()?, admitter_key);
         Ok(JoinProof {
             sign_key: URL_SAFE_NO_PAD.encode(key.public_key()),
             sig: URL_SAFE_NO_PAD.encode(key.sign(&message)),
@@ -435,7 +431,7 @@ impl Remote {
     ) -> Result<Change, String> {
         let change = list::merge_if(
             &self.agents()?.log,
-            &self.member_key()?,
+            &self.noise_key()?,
             incoming,
             &verify,
             may,
@@ -595,7 +591,7 @@ impl Remote {
     pub fn member(&self, key: &str) -> Option<Member> {
         list::trusts(
             &self.agents().ok()?.log,
-            &self.member_key().ok()?,
+            &self.noise_key().ok()?,
             key,
             &verify,
         )
@@ -957,7 +953,7 @@ impl Remote {
         members: &Members,
         live_state: &dyn Fn(&Member) -> SpaceDeskState,
     ) -> Option<SpaceMembersAnswer> {
-        let me = self.member_key().ok()?;
+        let me = self.noise_key().ok()?;
         // A desk removed from the list has no list to show.
         members.trusts(&me)?;
         let desks = members

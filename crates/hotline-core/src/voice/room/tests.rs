@@ -300,6 +300,17 @@ async fn event(
     .await
     .unwrap_or_else(|error| panic!("{error}; preceding voice events: {seen:?}"))
 }
+/// The calls the desk's hello offers, which are the ones its voice page says it takes.
+fn offered(calls: &Calls) -> (bool, bool) {
+    let offers = calls.offers();
+    assert_eq!(offers.audio, calls.status().direct_available);
+    assert_eq!(
+        offers.text,
+        calls.status_for(VoiceInputMode::Text).direct_available
+    );
+    (offers.audio, offers.text)
+}
+
 fn utterance(calls: &Calls, id: &str, seq: u32) -> Result<(), String> {
     calls.utterance(id, seq, "audio/wav", &STANDARD.encode(wav()), 1000, None)
 }

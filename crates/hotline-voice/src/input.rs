@@ -395,6 +395,16 @@ impl Calls {
         input_mode: VoiceInputMode,
         target: Option<&str>,
     ) -> Result<CallSpeech, String> {
+        self.speech_from(&self.room.connected(), input_mode, target)
+    }
+
+    /// [`Self::resolve_speech`], from what the vault was already read to hold.
+    pub(super) fn speech_from(
+        &self,
+        connected: &speech::Connected,
+        input_mode: VoiceInputMode,
+        target: Option<&str>,
+    ) -> Result<CallSpeech, String> {
         if let Some(services) = &self.injected {
             return Ok(match input_mode {
                 VoiceInputMode::Audio => CallSpeech::audio(services.speech.clone()),
@@ -405,11 +415,9 @@ impl Calls {
             });
         }
         let resolve = |settings: &VoiceSettings| match input_mode {
-            VoiceInputMode::Audio => {
-                speech::resolve(&self.room.connected(), settings).map(CallSpeech::audio)
-            }
+            VoiceInputMode::Audio => speech::resolve(connected, settings).map(CallSpeech::audio),
             VoiceInputMode::Text => {
-                speech::resolve_output(&self.room.connected(), settings).map(CallSpeech::output)
+                speech::resolve_output(connected, settings).map(CallSpeech::output)
             }
         };
         let settings = self.settings();

@@ -158,7 +158,7 @@ where
         // phone paired before the relay was chosen learns of it here.
         "endpoints": phone.endpoints(),
         "mode": "team",
-        "capabilities": Seat::for_device(role, phone.kind()).capabilities_with(&desk.parts, desk.room.as_ref()),
+        "capabilities": Seat::for_device(role, phone.kind()).capabilities_now(&desk.parts, &desk.room).await,
     });
     if !phone.owns_work()
         && let Some(caps) = hello["capabilities"].as_array_mut()
@@ -1135,7 +1135,7 @@ async fn answered_as(
                         seat.is_remote() && capabilities.iter().any(|name| name == LEAN),
                         std::sync::atomic::Ordering::Relaxed,
                     );
-                    let mut caps = seat.capabilities_with(parts, room.as_ref());
+                    let mut caps = seat.capabilities_now(parts, room).await;
                     if seat != Seat::Desk && !phone.is_some_and(crate::remote::Phone::owns_work) {
                         caps.retain(|cap| !super::seat::owner_of_the_space(cap));
                     }

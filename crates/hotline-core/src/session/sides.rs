@@ -300,9 +300,11 @@ impl LiveSide {
     /// ago. Within that a thread with any is not parked, evicted or swept;
     /// past it, a dev server or a `tail -f` left up does not hold one of the
     /// teammate's places for good, and the thread parks as an idle one does,
-    /// saying what that ended ([`Room::park_if_idle`]).
+    /// saying what that ended ([`Room::park_if_idle`]). An agent waiting on the
+    /// person's answer holds it however long that has been.
     pub(super) fn holds_work_out(&self, now: i64) -> bool {
         now - self.last_used() < SIDE_IDLE_MS && self.work_out()
+            || self.driver().is_some_and(|driver| driver.asking())
     }
 
     /// What of [`LiveSide::work_out`] runs, each by its title or command as
@@ -647,10 +649,8 @@ impl Occupant for LiveSide {
         room.remember_session(side, &driven);
         room.post_home(side, &driven, cut);
         // A card the turn left open is a button nobody is behind.
-        if driven.asked {
-            room.threads()
-                .expire_asked(&side.thread(), &side.persona_id);
-        }
+        room.threads()
+            .expire_asked(&side.thread(), &side.persona_id, &driven.asked);
         let said_so = lock(&side.archive_note).take();
         let request = lock(&side.request).take();
         if request.is_some() && cut == Some(Cut::Interrupt) {

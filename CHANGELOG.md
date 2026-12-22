@@ -54,6 +54,8 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Fixed
 
+- A question a teammate's helper asks stays up until you answer it or ten minutes pass. Before, one asked after the teammate had replied never showed, and one already up went away when the teammate's turn ended or you sent a message.
+- A phone or another desktop no longer takes a desk for gone while the desk is busy with something slow, and Allow or Deny goes through at once whatever else is being done for that teammate.
 - A question a scheduled job asks shows in the run that asked it, with its answer keys. The run says it needs you and stands open until you answer. Before, the job's page said it needed you and showed nothing to answer.
 - A Space lists its computers in one order, the order they joined, on every desk and phone.
 - A desk that is slow to answer opens on the first try. Before, a Linux desk with a slow keyring was hung up on after five seconds and shown as unreachable for up to five minutes at a time, while phones could still reach it. A desk whose link comes back is opened again within seconds.

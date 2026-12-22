@@ -163,7 +163,7 @@ pub(super) async fn prompt(
                 if method != Steering::Antigravity || response.is_err() {
                     over.cancel();
                     blocked = true;
-                    live.settle_permissions();
+                    live.settle_turn();
                 }
                 answer = Some(response);
             }

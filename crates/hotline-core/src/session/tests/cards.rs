@@ -157,6 +157,112 @@ async fn a_card_nobody_answered_in_time_expires_while_its_turn_runs_and_refuses_
     assert_eq!(events[1]["decision"], "expired");
 }
 
+fn helpers_card(request_id: &str) -> Update {
+    Update::Permission {
+        request_id: request_id.to_string(),
+        title: "Run cargo publish".to_string(),
+        options: vec![PermissionOption {
+            option_id: "once".to_string(),
+            name: "Allow once".to_string(),
+            kind: Some("allow_once".to_string()),
+        }],
+    }
+}
+
+/// A helper's card is written outside any turn. It reaches the phone as a
+/// turn's does, the turn ending and the person's next message leave it up, and
+/// it is answered from the tape it is on.
+#[tokio::test]
+async fn a_helpers_card_reaches_the_phone_outlasts_turns_and_is_answered() {
+    let (driver, asides) =
+        Scripted::turns(vec![saying("one", "First."), saying("two", "Second.")]).with_asides();
+    lock(&driver.waiting).push("h1".to_string());
+    let gate = Arc::new(Semaphore::new(0));
+    let room = room("helper-card", Fake::new(driver.gated(gate.clone())));
+    pair_a_phone(&room);
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "start a helper", None, None)
+        .await
+        .unwrap();
+    until("the turn runs", || {
+        room.info("ada").state == SessionState::Thinking
+    })
+    .await;
+    asides.send(helpers_card("h1")).unwrap();
+    let card = || {
+        tape(&room, "ada")
+            .into_iter()
+            .find(|event| event["id"] == "perm:h1")
+    };
+    until("the card is on the tape", || card().is_some()).await;
+    until("the phone is told", || {
+        lock(&room.push.sent)
+            .iter()
+            .any(|sent| sent["categoryId"] == "permission" && sent["body"] == "Run cargo publish")
+    })
+    .await;
+
+    gate.add_permits(20);
+    until_state(&room, "ada", SessionState::Ready).await;
+    room.prompt("ada", "anything yet?", None, None)
+        .await
+        .unwrap();
+    until("the second turn is over", || {
+        tape(&room, "ada")
+            .iter()
+            .filter(|event| event["kind"] == "turn")
+            .count()
+            == 2
+    })
+    .await;
+    assert!(card().unwrap().get("decision").is_none(), "still open");
+
+    room.answer_permission("ada", "h1", "once").await.unwrap();
+    assert_eq!(card().unwrap()["decision"], "once");
+}
+
+/// A helper's card that nobody is behind any more is not left up: the driver
+/// says it expired, or the session it was raised in ends.
+#[tokio::test]
+async fn a_helpers_card_expires_when_told_and_when_its_session_ends() {
+    for ends in ["expires", "session"] {
+        let (driver, asides) = Scripted::new(Vec::new()).with_asides();
+        let room = room(&format!("helper-card-{ends}"), Fake::new(driver));
+        room.start("ada").await.unwrap();
+        asides.send(helpers_card("h1")).unwrap();
+        let decision = || {
+            tape(&room, "ada")
+                .into_iter()
+                .find(|event| event["id"] == "perm:h1")
+                .map(|card| card["decision"].clone())
+        };
+        until("the card is up", || decision() == Some(Value::Null)).await;
+        if ends == "expires" {
+            let Update::Permission {
+                request_id,
+                title,
+                options,
+            } = helpers_card("h1")
+            else {
+                unreachable!()
+            };
+            asides
+                .send(Update::PermissionExpired {
+                    request_id,
+                    title,
+                    options,
+                })
+                .unwrap();
+        } else {
+            drop(asides);
+        }
+        until("the card expires", || {
+            decision() == Some(Value::from("expired"))
+        })
+        .await;
+    }
+}
+
 /// A card the tape has settled is never answered, whatever a driver still
 /// holds behind it. Work an agent takes up by itself can end, and its cards
 /// expire with it, while the agent is still asking; the person was shown an

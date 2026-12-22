@@ -85,7 +85,7 @@ use axum::http::{
 use axum::response::Response;
 use axum::routing::any;
 use futures_util::StreamExt;
-use live::{Live, Pen, Replay, Session, ToolLine};
+use live::{Asker, Live, Pen, Replay, Session, ToolLine};
 use oauth_proxy::{OAuthProxy, is_oauth_server, start_oauth_proxy};
 use serde_json::Value;
 use session::{Announced, RawSessionUpdate, announced, apply_configs_to_session};
@@ -1061,9 +1061,7 @@ impl Driver for ChildAgent {
         // so the two never share a stream.
         loop {
             self.live.end_unprompted().await;
-            let mut updates = lock(&self.live.updates);
-            if updates.is_none() {
-                *updates = Some(sender.clone());
+            if self.live.claim_updates(&sender) {
                 break;
             }
         }
@@ -1096,7 +1094,7 @@ impl Driver for ChildAgent {
             live.forget_desk_answers();
             let answered = steering::prompt(&live, &connection, session_id, blocks, opened).await;
             // A permission must not outlive the prompt that asked for it.
-            live.settle_permissions();
+            live.settle_turn();
             live.flush().await;
             // Antigravity holds the prompt open while its helpers work and
             // never says one ended: those still open end with the turn.
@@ -1338,10 +1336,14 @@ impl Driver for ChildAgent {
         if self.check_capability().is_err() {
             return false;
         }
-        let Some(waiting) = lock(&self.live.pending).remove(request_id) else {
+        let Some(asked) = lock(&self.live.pending).remove(request_id) else {
             return false;
         };
-        waiting.send(Some(option_id.to_string())).is_ok()
+        asked.answer.send(Some(option_id.to_string())).is_ok()
+    }
+
+    fn asking(&self) -> bool {
+        !lock(&self.live.pending).is_empty()
     }
 
     fn launched_mode(&self) -> Option<String> {

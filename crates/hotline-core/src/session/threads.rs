@@ -221,28 +221,27 @@ impl Threads<'_> {
         written
     }
 
-    /// A card the turn left open is a button nobody is behind: expires every
-    /// permission card the thread still shows, through the write path.
-    pub(super) fn expire_asked(&self, thread: &ThreadId, persona_id: &str) {
+    /// Cards the agent has stopped waiting on are buttons nobody is behind:
+    /// expires those of `asked`, by request id, that the thread still shows
+    /// open, through the write path. A turn's end names the cards that turn
+    /// raised, so a card a helper of the agent's still waits on stays up, and
+    /// so does one another thread's agent or the desk itself put there.
+    pub(super) fn expire_asked(&self, thread: &ThreadId, persona_id: &str, asked: &[String]) {
+        if asked.is_empty() {
+            return;
+        }
         let Some(stream) = StreamId::of_thread(thread) else {
             return;
         };
         for expired in
             crate::log::expire_orphaned_permissions(&self.room.log.load(&stream), now_ms())
         {
-            if expired.get("kind").and_then(Value::as_str) != Some("permission") {
-                continue;
-            }
-            // A driver ending its turn owns neither a core collaboration
-            // wait nor a card mirrored here from another thread's driver.
             if expired["requestId"]
                 .as_str()
-                .is_some_and(|id| id.starts_with(super::peers::COLLAB_REQUEST_PREFIX))
-                || (thread.kind == ThreadKind::Dm && expired["from"]["kind"] == "call")
+                .is_some_and(|id| asked.iter().any(|asked| asked == id))
             {
-                continue;
+                self.write(thread, persona_id, &expired);
             }
-            self.write(thread, persona_id, &expired);
         }
     }
 
@@ -593,6 +592,62 @@ mod tests {
         assert!(!room.threads_waiting("ada"), "answered, so not waiting");
     }
 
+    /// A call that ends with its agent still asking leaves no button behind it
+    /// in the main chat, whether the call's turn raised the card or a helper.
+    #[tokio::test]
+    async fn a_card_a_call_leaves_open_expires_in_home_chat_when_the_call_ends() {
+        for by in ["turn", "helper"] {
+            let gate = Arc::new(Semaphore::new(1));
+            let (driver, asides) = Scripted::new(vec![card("allow_once"), turn()])
+                .gated(gate)
+                .with_asides();
+            let agents = Fake::new(driver);
+            let room = room(&format!("call-ends-{by}"), agents);
+            let thread = ThreadId::new(ThreadKind::Call, format!("call-ends-{by}"));
+            let (_live, launch) = room
+                .bring_up(
+                    "ada",
+                    super::super::sides::Start {
+                        thread: thread.clone(),
+                        title: "Release checks".into(),
+                        started: now_ms(),
+                        opener: None,
+                        fresh: true,
+                        saved: None,
+                        handoff: None,
+                        asked: None,
+                        opened_with: None,
+                    },
+                )
+                .unwrap();
+            if by == "turn" {
+                room.prompt_side(&thread.key, "Run the tests", None)
+                    .await
+                    .unwrap();
+            }
+            room.launch(launch);
+            if by == "helper" {
+                asides.send(card("allow_once")).unwrap();
+            }
+            let decision = || {
+                room.tape("ada")
+                    .into_iter()
+                    .find(|event| event["kind"] == "permission")
+                    .map(|card| card["decision"].clone())
+            };
+            until("the card is in home chat", || {
+                decision() == Some(Value::Null)
+            })
+            .await;
+            room.archive_side(&thread.key, SideEnd::Person, None)
+                .unwrap();
+            until("the card expires with the call", || {
+                decision() == Some(Value::from("expired"))
+            })
+            .await;
+        }
+    }
+
     #[tokio::test]
     async fn a_call_permission_is_pushed_and_answered_in_home_chat() {
         let gate = Arc::new(Semaphore::new(1));
@@ -639,7 +694,8 @@ mod tests {
             "the phone answers in home chat"
         );
         room.settle_permissions("ada");
-        room.threads().expire_asked(&ThreadId::dm("ada"), "ada");
+        room.threads()
+            .expire_asked(&ThreadId::dm("ada"), "ada", &["r2".to_string()]);
         assert!(
             room.tape("ada")
                 .iter()

@@ -1168,6 +1168,49 @@ async fn a_permission_card_in_a_thread_that_nobody_answers_expires_there_and_sto
     gate.add_permits(1);
 }
 
+/// A helper of a work thread's agent asks once the thread's turn is over: the
+/// card is on the thread, which reads as waiting, is not parked under it, and
+/// takes the answer.
+#[tokio::test]
+async fn a_helpers_card_in_a_thread_is_raised_after_its_turn_and_holds_the_thread() {
+    let (driver, asides) = Scripted::new(vec![turn()]).with_asides();
+    let agents = Fake::new(driver);
+    agents.awaiting("h1");
+    let room = room("side-helper-card", agents);
+    let summary = room.start_side("ada", "Task").await.unwrap();
+    until("the thread's turn is over", || {
+        side_stream(&room, &summary.side_id)
+            .iter()
+            .any(|event| event["kind"] == "turn")
+    })
+    .await;
+    asides
+        .send(Update::Permission {
+            request_id: "h1".to_string(),
+            title: "Run the tests?".to_string(),
+            options: vec![PermissionOption {
+                option_id: "allow".to_string(),
+                name: "Allow".to_string(),
+                kind: None,
+            }],
+        })
+        .unwrap();
+    until("the thread reads as waiting", || {
+        room.side_threads("ada")[0].waiting
+    })
+    .await;
+    let side = room.live_side(&summary.side_id).unwrap();
+    until("the turn lets go of the queue", || !side.working()).await;
+    let much_later = now_ms() + 10 * SIDE_IDLE_MS;
+    assert!(!room.park_idle_at(&side, None, much_later));
+
+    room.answer_side_permission(&summary.side_id, "h1", "allow")
+        .await
+        .unwrap();
+    assert!(!room.side_threads("ada")[0].waiting);
+    assert!(room.park_idle_at(&side, None, much_later));
+}
+
 /// Waits until the room's agents have heard `count` lines.
 async fn heard(agents: &Fake, count: usize) {
     until(&format!("the agent hears {count} lines"), || {

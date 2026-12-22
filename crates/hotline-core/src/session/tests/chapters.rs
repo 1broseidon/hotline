@@ -925,6 +925,39 @@ async fn a_message_after_the_idle_window_opens_the_next_chapter() {
     assert_eq!(events[5]["text"], "Welcome back.");
 }
 
+/// A card a helper waits on keeps the chapter open past the quiet: closing it
+/// would stop the agent and take the question with it. The message goes into
+/// the open chapter and the card still takes its answer.
+#[tokio::test]
+async fn a_message_after_the_idle_window_leaves_the_chapter_a_card_waits_in() {
+    let agents = Fake::answering(
+        Scripted::turns(vec![saying("one", "Still at it.")]),
+        note_json("Crane jam"),
+    );
+    agents.awaiting("h1");
+    let (room, _) = quiet_room("chapter-asking", agents.clone());
+    room.start("ada").await.unwrap();
+    room.sweep_chapters(&mut HashMap::new()).await;
+    room.prompt("ada", "anything yet?", None, None)
+        .await
+        .unwrap();
+    until("the reply is in", || {
+        tape(&room, "ada")
+            .iter()
+            .any(|event| event["text"] == "Still at it.")
+    })
+    .await;
+
+    let events = tape(&room, "ada");
+    let chapters: Vec<_> = events
+        .iter()
+        .filter(|event| event["kind"] == "chapter")
+        .collect();
+    assert_eq!(chapters.len(), 1, "{events:?}");
+    assert_eq!(chapters[0].get("endedAt"), None, "the chapter is open");
+    assert_eq!(agents.waiting(), ["h1"], "the question is still up");
+}
+
 /// A message being written holds the start gate, and the sweep leaves that
 /// teammate to it: the message closes the chapter itself if it must, and
 /// the sweep never writes a close over a line said while its note was out.

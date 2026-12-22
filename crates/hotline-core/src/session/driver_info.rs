@@ -123,8 +123,10 @@ impl Room {
 
     /// Writes the rows the agent sends with no turn open onto its tape, as
     /// they come and nothing more: no turn opens, nothing wakes, the teammate
-    /// is not shown working and no line is unread. A row still running when
-    /// the session goes is written failed, as a turn's is at its end.
+    /// is not shown working and no line is unread. A card among them is
+    /// pushed to the phone, as a turn's is. A row still running when the
+    /// session goes is written failed, as a turn's is at its end, and a card
+    /// still open expires.
     pub(super) fn watch_asides(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -134,6 +136,7 @@ impl Room {
         let session = Arc::downgrade(session);
         tokio::spawn(async move {
             let mut in_flight = HashMap::new();
+            let mut asked = Vec::new();
             while let Some(update) = rows.recv().await {
                 let (Some(room), Some(session)) = (room.upgrade(), session.upgrade()) else {
                     return;
@@ -141,14 +144,79 @@ impl Room {
                 if !session.capability.is_current() || !room.current_session(&session) {
                     break;
                 }
+                let card = match &update {
+                    Update::Permission {
+                        request_id,
+                        title,
+                        options,
+                    } => {
+                        asked.push(request_id.clone());
+                        let waiting = crate::push::Waiting::Permission {
+                            request_id: request_id.clone(),
+                            options: options.clone(),
+                        };
+                        Some((title.clone(), waiting))
+                    }
+                    _ => None,
+                };
                 for event in super::prompt::event_of(update, &mut in_flight, false, false) {
                     let event =
                         super::frames::kept(room.log.root(), &session.persona_id, event).await;
                     room.append(&session, event);
                 }
+                if let Some((title, waiting)) = card {
+                    room.push.notify(
+                        &room.needs_you(&session.persona_id),
+                        &title,
+                        &session.persona_id,
+                        Some(waiting),
+                    );
+                }
             }
             if let (Some(room), Some(session)) = (room.upgrade(), session.upgrade()) {
                 room.fail_in_flight(&session, &mut in_flight);
+                room.threads().expire_asked(
+                    &ThreadId::dm(&session.persona_id),
+                    &session.persona_id,
+                    &asked,
+                );
+            }
+        });
+    }
+
+    /// Writes the cards that no turn of `thread`'s agent draws, a helper's or
+    /// one raised between turns, onto the thread as they come, for as long as
+    /// `open` says the thread is the agent's. A card still open when the agent
+    /// goes expires. The agent's other rows outside a turn are left: they
+    /// are the main conversation's.
+    pub(super) fn watch_thread_cards(
+        self: &Arc<Self>,
+        persona_id: String,
+        thread: ThreadId,
+        mut rows: mpsc::UnboundedReceiver<Update>,
+        open: impl Fn() -> bool + Send + 'static,
+    ) {
+        let room = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut asked = Vec::new();
+            while let Some(update) = rows.recv().await {
+                let Some(room) = room.upgrade() else {
+                    return;
+                };
+                if !open() {
+                    break;
+                }
+                match &update {
+                    Update::Permission { request_id, .. } => asked.push(request_id.clone()),
+                    Update::PermissionExpired { .. } => {}
+                    _ => continue,
+                }
+                for event in super::prompt::event_of(update, &mut HashMap::new(), false, false) {
+                    room.threads().write(&thread, &persona_id, &event);
+                }
+            }
+            if let Some(room) = room.upgrade() {
+                room.threads().expire_asked(&thread, &persona_id, &asked);
             }
         });
     }

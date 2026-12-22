@@ -1253,14 +1253,23 @@ impl Room {
                 continue;
             }
             // A chapter is closed between turns: the note is written from the
-            // slice, and a turn still running is still adding to it.
-            if self.mid_turn(&persona.id) {
+            // slice, and a turn still running is still adding to it. Closing
+            // it stops the agent, so one that waits on the person's answer is
+            // left until it has it, or has waited long enough.
+            if self.mid_turn(&persona.id) || self.asking(&persona.id) {
                 looked_again.insert(persona.id.clone(), now + BUSY_RECHECK_MS);
                 continue;
             }
             looked_again.remove(&persona.id);
             self.close_chapter(&persona.id, ChapterClose::Idle).await;
         }
+    }
+
+    /// Whether the teammate's agent waits on the person's answer to a card.
+    pub(super) fn asking(&self, persona_id: &str) -> bool {
+        lock(&self.sessions)
+            .get(persona_id)
+            .is_some_and(|session| session.driver.asking())
     }
 
     /// Whether the teammate's open chapter has been quiet for longer than the

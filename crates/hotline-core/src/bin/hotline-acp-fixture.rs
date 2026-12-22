@@ -18,6 +18,9 @@
 //! and reports the command as run or failed by the answer it gets.
 //! `CALL wait_for {"path": "..."}` holds the calls after it until that file
 //! exists, as a WAIT_FOR line holds the end of the turn.
+//! `HELPER_ASKS {"command": "...", "told": "..."}` starts a helper in a session
+//! of its own, which asks for that command once the turn is answered, writes
+//! what it was told to the file `told`, and ends.
 //! A `COMPACT_LATER` line has the agent compact its context by itself a
 //! second after the turn is answered, with no prompt out, as Claude's adapter
 //! compacts an idle session: reported as its 0.113 reports one to a client
@@ -112,6 +115,20 @@ async fn main() {
                     // to stay free to carry the session's other messages.
                     cx.spawn(async move {
                         report_steps(&said, &replying, &session)?;
+                        let helper = said
+                            .lines()
+                            .find_map(|line| line.trim().strip_prefix("HELPER_ASKS "))
+                            .map(|asks| serde_json::from_str::<Value>(asks).expect("fixture JSON"));
+                        if helper.is_some() {
+                            helper_state(
+                                &replying,
+                                &session,
+                                serde_json::json!({
+                                    "sessionUpdate": "subagent_spawned", "name": "Builder",
+                                    "task": "Clean the build", "capabilities": {},
+                                }),
+                            )?;
+                        }
                         let reply = answer(&said, desk, &replying, &session).await;
                         if let Some(path) = said
                             .lines()
@@ -144,6 +161,19 @@ async fn main() {
                             )),
                         ))?;
                         responder.respond(PromptResponse::new(StopReason::EndTurn))?;
+                        if let Some(asks) = helper {
+                            let told =
+                                ask_permission(&replying, &SessionId::new(HELPER), &asks).await;
+                            std::fs::write(asks["told"].as_str().expect("fixture path"), told)
+                                .unwrap();
+                            helper_state(
+                                &replying,
+                                &session,
+                                serde_json::json!({
+                                    "sessionUpdate": "subagent_state_update", "state": "completed",
+                                }),
+                            )?;
+                        }
                         if let Some(how) = said
                             .lines()
                             .find_map(|line| line.trim().strip_prefix("COMPACT_LATER"))
@@ -162,6 +192,23 @@ async fn main() {
     if let Err(error) = running {
         eprintln!("hotline-acp-fixture ended: {error}");
     }
+}
+
+/// The session of the helper a HELPER_ASKS line starts.
+const HELPER: &str = "helper";
+
+/// Announces the helper's start or end on the session that started it, in the
+/// form the SDK has no type for.
+fn helper_state(
+    connection: &ConnectionTo<Client>,
+    session: &SessionId,
+    mut update: Value,
+) -> Result<(), agent_client_protocol::Error> {
+    update["subagentSessionId"] = HELPER.into();
+    connection.send_notification(agent_client_protocol::UntypedMessage::new(
+        "session/update",
+        serde_json::json!({"sessionId": session, "update": update}),
+    )?)
 }
 
 /// A compaction the agent runs by itself with no prompt out: running, and

@@ -504,12 +504,16 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
 /// tape now; the answer arrives later, over the wire, as its own command.
 ///
 /// A request ends exactly one way, and the agent and the tape are told the
-/// same one: answered, settled with its turn, or expired because nobody
-/// answered within `wait`. An expired request is closed to answers before
-/// anything is said of it, so an answer that comes later finds nothing behind
-/// the card and is refused, and the card is written again as expired where it
-/// stands, in the turn that raised it, rather than left up for the turn's end
-/// to take down.
+/// same one: answered, settled with what it waits with ([`Asker`]), withdrawn
+/// by the agent, or expired because nobody answered within `wait`. A request
+/// that ends unanswered is closed to answers before anything is said of it, so
+/// an answer that comes later finds nothing behind the card and is refused,
+/// and the card is written again as expired where it stands.
+///
+/// A helper's request does not wait with the turn: the helper works on after
+/// the turn that started it, and its card would be drawn in no turn, or taken
+/// down with one that is not its own. Its card is written straight onto the
+/// tape and stays until one of the ends above.
 pub(super) async fn ask_permission(
     live: Arc<Live>,
     request: RequestPermissionRequest,
@@ -554,7 +558,19 @@ pub(super) async fn ask_permission(
         );
     }
     let request_id = new_id();
-    let title = describe_request(&live, &request.tool_call);
+    let (answer, mut answered) = oneshot::channel();
+    let Some(asker) = live.raise(
+        &request_id,
+        &request.session_id.0,
+        &request.tool_call.tool_call_id.0,
+        answer,
+    ) else {
+        let _ = responder.respond(RequestPermissionResponse::new(
+            RequestPermissionOutcome::Cancelled,
+        ));
+        return;
+    };
+    let title = describe_request(&live, &asker, &request.tool_call);
     let mut options: Vec<CardOption> = request
         .options
         .iter()
@@ -584,37 +600,45 @@ pub(super) async fn ask_permission(
         }
     }
 
-    let (answer, mut answered) = oneshot::channel();
-    lock(&live.pending).insert(request_id.clone(), answer);
-    live.flush().await;
-    live.emit(Update::Permission {
+    // A helper's card is not part of what the conversation is saying.
+    if !matches!(asker, Asker::Helper(_)) {
+        live.flush().await;
+    }
+    let raised = Update::Permission {
         request_id: request_id.clone(),
         title: title.clone(),
         options: options.clone(),
-    })
-    .await;
+    };
+    live.tell_card(&asker, raised).await;
 
+    let withdrawn = responder.cancellation();
     tokio::spawn(async move {
-        let chosen = if let Ok(chosen) = tokio::time::timeout(wait, &mut answered).await {
-            // Answered, or settled with its turn or its session.
-            chosen.ok().flatten()
-        } else {
-            // Closed first: an answer either got in before this line and is
-            // the request's answer, or finds the request gone.
-            answered.close();
-            lock(&live.pending).remove(&request_id);
-            if let Ok(chosen) = answered.try_recv() {
-                chosen
-            } else {
-                live.emit(Update::PermissionExpired {
-                    request_id,
-                    title,
-                    options,
-                })
-                .await;
-                None
-            }
+        let ended = tokio::select! {
+            biased;
+            chosen = &mut answered => Some(chosen.ok().flatten()),
+            () = withdrawn.cancelled() => None,
+            () = tokio::time::sleep(wait) => None,
         };
+        // Closed first: an answer either got in before this line and is the
+        // request's answer, or finds the request gone.
+        answered.close();
+        lock(&live.pending).remove(&request_id);
+        let settled = ended.or_else(|| answered.try_recv().ok());
+        // A turn that ends takes its own cards down on the tape.
+        let left_up = match &settled {
+            None => true,
+            Some(None) => asker != Asker::Turn,
+            Some(Some(_)) => false,
+        };
+        if left_up {
+            let expired = Update::PermissionExpired {
+                request_id,
+                title,
+                options,
+            };
+            live.tell_card(&asker, expired).await;
+        }
+        let chosen = settled.flatten();
         // An answer naming an option the card did not offer is a refusal.
         let chosen = chosen.filter(|option_id| {
             answerable
@@ -757,8 +781,12 @@ pub(super) fn request_shape(live: &Live, request: &RequestPermissionRequest) -> 
     )
 }
 
-fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
-    let tools = lock(&live.tools);
+fn describe_request(live: &Live, asker: &Asker, call: &acp::ToolCallUpdate) -> String {
+    let helper = match asker {
+        Asker::Helper(child) => lock(&live.children).get(child).cloned(),
+        Asker::Turn | Asker::BetweenTurns => None,
+    };
+    let tools = lock(helper.as_ref().map_or(&live.tools, |scribe| &scribe.tools));
     let known = tools.get(call.tool_call_id.0.as_ref());
     let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
     let input = |key: &str| {
@@ -1440,7 +1468,7 @@ mod describe_request_tests {
             "rawInput": input,
         }))
         .unwrap();
-        describe_request(&Live::for_backend(backend), &call)
+        describe_request(&Live::for_backend(backend), &Asker::Turn, &call)
     }
 
     fn fetch(address: &str) -> String {

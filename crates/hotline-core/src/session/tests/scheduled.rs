@@ -688,6 +688,98 @@ async fn a_stale_job_agent_is_rebuilt_for_the_next_line_whatever_waits_behind_it
     heard(&prompts, 3).await;
 }
 
+/// A helper of a scheduled job's agent still waits on the person when the
+/// firing's turn ends: the job keeps its agent, so the card on its thread can
+/// be answered, and lets it go at the sweep once it has been.
+#[tokio::test]
+async fn a_jobs_helper_that_waits_on_the_person_keeps_the_agent_until_it_is_answered() {
+    let (driver, asides) = Scripted::new(saying("said", "A helper is on it.")).with_asides();
+    let agents = Fake::new(driver);
+    agents.awaiting("h1");
+    let job = due_job(
+        "job-helper",
+        ScheduleKind::Loop,
+        "check the crane",
+        false,
+        0,
+    );
+    let room = room_due("schedule-helper-card", agents, job);
+    asides
+        .send(Update::Permission {
+            request_id: "h1".to_string(),
+            title: "Run cargo publish".to_string(),
+            options: vec![PermissionOption {
+                option_id: "once".to_string(),
+                name: "Allow once".to_string(),
+                kind: None,
+            }],
+        })
+        .unwrap();
+    let thread = || room.log.load(&StreamId::Job("job-helper".to_string()));
+    until("the firing's turn is over", || {
+        thread().iter().any(|event| event["kind"] == "turn")
+    })
+    .await;
+    let id = ThreadId::job("job-helper");
+    until("the job is at rest with its agent", || {
+        room.idle_jobs()
+            .iter()
+            .any(|(thread, _, working)| *thread == id && !working)
+    })
+    .await;
+    assert!(room.job_cards_waiting("ada"));
+    room.park_job("job-helper");
+    room.answer_job_permission("job-helper", "h1", "once")
+        .unwrap();
+    let card = thread()
+        .into_iter()
+        .find(|event| event["id"] == "perm:h1")
+        .unwrap();
+    assert_eq!(card["decision"], "once");
+    room.park_job("job-helper");
+    assert!(room.idle_jobs().iter().all(|(thread, ..)| *thread != id));
+}
+
+/// A job cancelled while its turn asks for something leaves no open question
+/// in the thread it closes: its agent is gone.
+#[tokio::test]
+async fn a_cancelled_jobs_open_card_expires_with_it() {
+    let gate = Arc::new(Semaphore::new(1));
+    let agents = Fake::new(
+        Scripted::new(vec![
+            Update::Permission {
+                request_id: "r1".to_string(),
+                title: "Run cargo publish".to_string(),
+                options: vec![PermissionOption {
+                    option_id: "once".to_string(),
+                    name: "Allow once".to_string(),
+                    kind: None,
+                }],
+            },
+            Update::Turn {
+                stop_reason: "end_turn".to_string(),
+                usage: None,
+            },
+        ])
+        .gated(gate),
+    );
+    let job = due_job("job-cancelled", ScheduleKind::Loop, "check", false, 0);
+    let room = room_due("schedule-cancelled-card", agents, job);
+    let decision = || {
+        room.log
+            .load(&StreamId::Job("job-cancelled".to_string()))
+            .into_iter()
+            .find(|event| event["id"] == "perm:r1")
+            .map(|card| card["decision"].clone())
+    };
+    until("the card is up", || decision() == Some(Value::Null)).await;
+    room.schedule_cancel("job-cancelled").unwrap();
+    until("the card expires", || {
+        decision() == Some(Value::from("expired"))
+    })
+    .await;
+}
+
 /// What a message answers is on the line it is written as, and a mark that has
 /// gone stale is claimed by nothing.
 #[tokio::test]

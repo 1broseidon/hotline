@@ -1876,6 +1876,22 @@ reached the request first, and the agent and the tape are told the same one.
 An answer names a request by the id its card carries, fresh for every
 request, so one that is refused is applied to no other.
 
+A turn's end takes down only the cards that turn raised. A helper works on
+past the turn that started it, so the card it raises (`live::Asker`: the
+request names the helper's own session, or a call a helper made) is no
+turn's, and neither is one the agent raises with no prompt out. Such a card
+is written straight onto the thread (`Driver::subscribe_asides`), pushed to
+the phone like any other, and stays through the turn's end and the person's
+next message, even one after a long quiet. It ends when it is answered, when its ten minutes run out, when
+the helper ends, when the agent withdraws the request (`$/cancel_request`),
+and with a Stop, a message that interrupts the turn, or the session, and each
+but the answer writes it as expired. What the agent asks once it has answered
+its prompt is asked between turns, though the turn is still being closed.
+While one is up the agent is not let go for being idle: a chapter is not
+closed under it, a work thread does not park, and a job keeps the agent past
+its firing. A run or a pair thread has nobody to show it to: there a helper's
+request is the turn's, and one made with no turn out is refused at once.
+
 ## Asking the person
 
 `request_human` is one of Hotline's own tools, on both agent kinds. The agent
@@ -3433,7 +3449,8 @@ every MCP session it held there.
 behind it, the agent is let go of and the thread's link says `parked`; the
 next firing builds it again, an ACP child reopening its own session from the
 thread's binding when it can. A turn the person started keeps the agent for
-their next line until the sweep parks it after ten quiet minutes.
+their next line until the sweep parks it after ten quiet minutes, and so does
+a firing whose helper still waits on the person's answer to a card.
 
 **A running note, not a growing context.** A job's agent is not seeded with
 its thread. Each firing's line carries what the job said at the end of its

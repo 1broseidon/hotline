@@ -249,3 +249,87 @@ async fn a_card_nobody_answers_expires_where_it_stands_and_a_late_answer_is_refu
     assert_eq!(ended[1]["decision"], "allow");
     assert_eq!(ended[1]["decidedOptionName"], "Allow");
 }
+
+/// A helper asks once the teammate's turn is over. The card is on the tape and
+/// the teammate reads as waiting, the person's next message and its turn leave
+/// both as they are, and the answer reaches the helper.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_helpers_question_after_the_turn_waits_for_the_person_and_hears_the_answer() {
+    let root = tempfile::tempdir().unwrap();
+    acp_fixture::install(root.path());
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let desk = Desk::open_with_acp_bounds(root.path(), common::store(), Bounds::default()).unwrap();
+    let log = desk.log.clone();
+    let parts = desk.parts();
+    let door = Door::bind(desk.log.clone(), TOKEN.to_string(), Arc::new(desk), parts).unwrap();
+    let port = door.port();
+    tokio::spawn(door.run());
+    let mut client = Client::connect(port, TOKEN).await;
+    let made = client
+        .call(
+            "persona.create",
+            json!({"draft": {
+                "name": "Pork Chop", "goal": "Code", "cwd": workspace.to_string_lossy(),
+                "backendId": acp_fixture::BACKEND,
+            }}),
+        )
+        .await;
+    let ada = made["result"]["id"].as_str().unwrap().to_owned();
+    let started = client
+        .call("session.start", json!({"personaId": ada}))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    let roster = client.subscribe(json!({"view": "roster"})).await;
+    let waiting = |waiting: bool| {
+        let ada = ada.clone();
+        move |frame: &Value| {
+            frame["sub"] == roster
+                && frame["event"]["persona"]["id"] == ada.as_str()
+                && frame["event"]["waiting"] == waiting
+        }
+    };
+    let turns = || {
+        log.load(&StreamId::Tape(ada.clone()))
+            .iter()
+            .filter(|event| event["kind"] == "turn")
+            .count()
+    };
+
+    let heard = root.path().join("told");
+    let asks = json!({"command": "rm -rf build", "told": heard});
+    for text in [
+        format!("Start a helper.\nHELPER_ASKS {asks}"),
+        "anything yet?".to_string(),
+    ] {
+        let over = turns();
+        let sent = client
+            .call("session.prompt", json!({"personaId": ada, "text": text}))
+            .await;
+        assert_eq!(sent["ok"], true, "{sent}");
+        until("the turn is over", || turns() == over + 1).await;
+        until("the helper's card is up", || cards(&log, &ada).len() == 1).await;
+        let card = &cards(&log, &ada)[0];
+        assert_eq!(card["title"], "Run rm -rf build");
+        assert!(card.get("decision").is_none(), "the card is live: {card}");
+    }
+    client.next_where(common::ANSWER, waiting(true)).await;
+    client.inbox.clear();
+    assert!(!heard.exists(), "the helper still waits");
+
+    let request = cards(&log, &ada)[0]["requestId"].clone();
+    let answered = client
+        .call(
+            "session.answer_permission",
+            json!({"personaId": ada, "requestId": request, "optionId": "allow"}),
+        )
+        .await;
+    assert_eq!(answered["ok"], true, "{answered}");
+    until("the helper hears", || heard.exists()).await;
+    until("what it heard is written", || {
+        std::fs::read_to_string(&heard).is_ok_and(|told| told == "ask_permission: ran")
+    })
+    .await;
+    assert_eq!(cards(&log, &ada)[0]["decision"], "allow");
+    client.next_where(common::ANSWER, waiting(false)).await;
+}

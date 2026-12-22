@@ -387,11 +387,9 @@ impl Occupant for Session {
         room.turn_ended(session);
         room.read_plan_after_turn(session);
         room.lift_limit_after_turn(session, driven.stop_reason.as_deref());
-        if driven.asked {
-            // A permission the turn left open is a button nobody is behind.
-            room.threads()
-                .expire_asked(&session.thread(), &session.persona_id);
-        }
+        // A card the turn left open is a button nobody is behind.
+        room.threads()
+            .expire_asked(&session.thread(), &session.persona_id, &driven.asked);
         let mut steered = held.steered;
         let mut handed_back = Vec::new();
         for (text, attachments) in session.driver.take_unconsumed().into_iter().rev() {

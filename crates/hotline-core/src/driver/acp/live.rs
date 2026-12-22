@@ -70,7 +70,7 @@ pub(super) struct Live {
     /// in, because the agent's own settings bar it.
     pub(super) barred_mode: Mutex<Option<String>>,
     /// Permission requests waiting on a person, by the id their card carries.
-    pub(super) pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
+    pub(super) pending: Mutex<HashMap<String, Asked>>,
     /// `session/load` replays the whole history, and `session/resume` may
     /// speak while it reopens; nothing is written while either runs, or every
     /// restart would duplicate the conversation onto the tape, or open an
@@ -107,6 +107,9 @@ pub(super) struct Live {
     /// Where this connection is in its life; see [`Lifecycle`].
     pub(super) state: Mutex<Lifecycle>,
     pub(super) cancelled: AtomicBool,
+    /// The agent has answered the prompt whose turn is still being closed. What
+    /// it asks from here on is no turn's. Read and written under `updates`.
+    turn_answered: AtomicBool,
     /// Whether the start under way has reached the child: its process could
     /// not be spawned, or the first request was written to it. A start that
     /// fails before this failed on Hotline's side (a workspace or capability
@@ -211,12 +214,30 @@ pub(super) struct ToolLine {
     pub(super) location: Option<String>,
 }
 
+/// One permission request waiting on a person.
+pub(super) struct Asked {
+    pub(super) answer: oneshot::Sender<Option<String>>,
+    pub(super) asker: Asker,
+}
+
+/// What a permission request waits with, which is what ends it unanswered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Asker {
+    /// The turn in flight, and the request goes with it.
+    Turn,
+    /// One of the agent's helpers, by its session: it works on past the turn
+    /// that started it, so only its own end takes the request with it.
+    Helper(String),
+    /// The conversation, with no prompt out.
+    BetweenTurns,
+}
+
 /// What a subagent's session has open: the conversation's own lives on
 /// [`Live`].
 #[derive(Default)]
 pub(super) struct Scribe {
     open: Mutex<Option<OpenMessage>>,
-    tools: Mutex<HashMap<String, ToolLine>>,
+    pub(super) tools: Mutex<HashMap<String, ToolLine>>,
 }
 
 /// Where translated updates are written: the conversation's running turn, or
@@ -310,7 +331,19 @@ impl Live {
         let mut updates = lock(&self.updates);
         if updates.as_ref().is_some_and(|sink| sink.same_channel(mine)) {
             updates.take();
+            self.settle_asked(|asker| *asker == Asker::Turn);
         }
+    }
+
+    /// Takes the stream of updates for a new turn, unless one has it.
+    pub(super) fn claim_updates(&self, sender: &mpsc::Sender<Update>) -> bool {
+        let mut updates = lock(&self.updates);
+        if updates.is_some() {
+            return false;
+        }
+        *updates = Some(sender.clone());
+        self.turn_answered.store(false, Ordering::SeqCst);
+        true
     }
 
     pub(super) fn subscribe_unprompted(&self) -> mpsc::UnboundedReceiver<mpsc::Receiver<Update>> {
@@ -456,10 +489,84 @@ impl Live {
         receiver
     }
 
+    /// Whether a row written aside reaches a session.
+    fn takes_asides(&self) -> bool {
+        lock(&self.asides)
+            .as_ref()
+            .is_some_and(|asides| !asides.is_closed())
+    }
+
+    /// Records that the agent waits on `answer`, with whose request it is: a
+    /// helper's when it names a session that
+    /// is not the conversation's own or, for an agent that names a helper only
+    /// in its steps, when a helper made the call it is about.
+    /// `None` when nobody could be shown it: no turn is out, and nothing takes
+    /// a row written outside one. A thread that takes none has its helpers'
+    /// requests in its turn, where whoever drives the turn answers them.
+    ///
+    /// The turn is judged and the request recorded under one lock, so a turn
+    /// that ends settles every request that was taken as its own.
+    pub(super) fn raise(
+        &self,
+        request_id: &str,
+        session_id: &str,
+        call_id: &str,
+        answer: oneshot::Sender<Option<String>>,
+    ) -> Option<Asker> {
+        let shown_aside = self.takes_asides();
+        let helper = shown_aside
+            .then(|| self.helper_asking(session_id, call_id))
+            .flatten();
+        let updates = lock(&self.updates);
+        let in_a_turn = updates.is_some()
+            && lock(&self.unprompted_open).is_none()
+            && !self.turn_answered.load(Ordering::SeqCst);
+        let asker = match helper {
+            Some(child) => Asker::Helper(child),
+            None if in_a_turn => Asker::Turn,
+            None if shown_aside => Asker::BetweenTurns,
+            None => return None,
+        };
+        lock(&self.pending).insert(
+            request_id.to_string(),
+            Asked {
+                answer,
+                asker: asker.clone(),
+            },
+        );
+        Some(asker)
+    }
+
+    /// The session of the helper behind a permission request, if one is.
+    fn helper_asking(&self, session_id: &str, call_id: &str) -> Option<String> {
+        let own = lock(&self.session)
+            .id
+            .as_ref()
+            .is_none_or(|own| own.0.as_ref() == session_id);
+        if own {
+            lock(&self.children)
+                .iter()
+                .find(|(_, scribe)| lock(&scribe.tools).contains_key(call_id))
+                .map(|(child, _)| child.clone())
+        } else {
+            Some(session_id.to_string())
+        }
+    }
+
+    /// Says what became of a permission request where its card is: in the
+    /// turn it goes with, or straight onto the tape.
+    pub(super) async fn tell_card(&self, asker: &Asker, update: Update) {
+        match asker {
+            Asker::Turn => self.emit(update).await,
+            Asker::Helper(_) | Asker::BetweenTurns => self.write_aside(update),
+        }
+    }
+
     /// Hands one row to the session to write onto the tape as it is, with no
     /// turn behind it: no turn opens, no wake, and the teammate is not shown
-    /// working. Only a compaction the agent runs by itself between turns
-    /// writes this way (see `compaction`).
+    /// working. A compaction the agent runs by itself between turns writes
+    /// this way (see `compaction`), and so does a card that no turn's end
+    /// takes down (see [`Asker`]).
     pub(super) fn write_aside(&self, update: Update) {
         if let Some(asides) = lock(&self.asides).as_ref() {
             let _ = asides.send(update);
@@ -585,6 +692,7 @@ impl Live {
                 let Some(scribe) = lock(&self.children).remove(&child) else {
                     return;
                 };
+                self.settle_helper(&child);
                 Pen::child(self, &child, &scribe).flush().await;
                 self.report(SubagentReport::Ended { child, status });
             }
@@ -624,6 +732,7 @@ impl Live {
             let Some(scribe) = lock(&self.children).remove(&child) else {
                 continue;
             };
+            self.settle_helper(&child);
             Pen::child(self, &child, &scribe).flush().await;
             self.report(SubagentReport::Unsaid { child });
         }
@@ -771,11 +880,29 @@ impl Live {
         }
     }
 
-    /// Answers every permission still waiting, which is what the end of a turn
-    /// and the end of a session both are: nobody is behind those buttons now.
+    /// Answers every permission still waiting, which is what a Stop and the
+    /// end of a session both are: nobody is behind those buttons now.
     pub(super) fn settle_permissions(&self) {
-        for (_, waiting) in lock(&self.pending).drain() {
-            let _ = waiting.send(None);
+        self.settle_asked(|_| true);
+    }
+
+    /// Answers the permissions that go with the turn whose prompt the agent has
+    /// answered. One a helper raised, or the agent raised between turns, is
+    /// still waited on, and so is one the agent raises from now on.
+    pub(super) fn settle_turn(&self) {
+        let _updates = lock(&self.updates);
+        self.turn_answered.store(true, Ordering::SeqCst);
+        self.settle_asked(|asker| *asker == Asker::Turn);
+    }
+
+    /// Answers the permissions a helper that has ended was waiting on.
+    fn settle_helper(&self, child: &str) {
+        self.settle_asked(|asker| matches!(asker, Asker::Helper(id) if id == child));
+    }
+
+    fn settle_asked(&self, over: impl Fn(&Asker) -> bool) {
+        for (_, asked) in lock(&self.pending).extract_if(|_, asked| over(&asked.asker)) {
+            let _ = asked.answer.send(None);
         }
     }
 

@@ -360,8 +360,10 @@ pub trait Driver: Send + Sync {
     /// Rows the agent writes into the conversation with no turn open, which
     /// the session writes onto the tape as they come and nothing more: no
     /// turn, no wake, no working state. An ACP agent's compaction between
-    /// turns is the one: taken as a turn, its note cut the compaction short
-    /// and the agent took the note up as a request (`driver/acp/compaction.rs`).
+    /// turns is one: taken as a turn, its note cut the compaction short and
+    /// the agent took the note up as a request (`driver/acp/compaction.rs`).
+    /// The card of a helper, or of an agent asking between turns, is the
+    /// other: no turn's end takes it down, so no turn draws it.
     /// A driver whose agent writes nothing outside a turn answers `None`.
     fn subscribe_asides(&self) -> Option<mpsc::UnboundedReceiver<Update>> {
         None
@@ -512,6 +514,13 @@ pub trait Driver: Send + Sync {
     /// was still anything behind that request. `false` is a card whose turn
     /// ended, whose session stopped, or that was answered already.
     fn answer_permission(&self, _request_id: &str, _option_id: &str) -> bool {
+        false
+    }
+
+    /// Whether the agent waits on an answer to a permission now, so that
+    /// letting it go for being idle would take the question away from the
+    /// person it was put to.
+    fn asking(&self) -> bool {
         false
     }
 }

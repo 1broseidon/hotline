@@ -46,8 +46,13 @@ impl Room {
         // A message after a long quiet starts the next chapter: the stale one
         // closes before the line is written, so the line lands in the chapter
         // it begins rather than in the one the idle sweep would otherwise close
-        // under it, taking the agent's memory of the reply along.
-        if self.went_quiet(persona_id, now_ms()) && !self.mid_turn(persona_id) {
+        // under it, taking the agent's memory of the reply along. Closing it
+        // stops the agent, so a helper still waiting on the person's answer
+        // keeps the chapter open, and the message is the next line in it.
+        if self.went_quiet(persona_id, now_ms())
+            && !self.mid_turn(persona_id)
+            && !self.asking(persona_id)
+        {
             self.close_chapter(persona_id, ChapterClose::Idle).await;
             send_trace::step("close");
         }

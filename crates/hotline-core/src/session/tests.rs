@@ -539,6 +539,10 @@ impl Driver for Scripted {
         waiting.remove(at);
         true
     }
+
+    fn asking(&self) -> bool {
+        !lock(&self.waiting).is_empty()
+    }
 }
 
 /// What a run or a job's firing hands back of

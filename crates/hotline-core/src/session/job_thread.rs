@@ -330,9 +330,12 @@ impl LiveJob {
     }
 
     /// Lets go of the agent and parks the thread, unless a line already waits
-    /// for it: then the agent stays for that line.
+    /// for it, or it waits on the person: a helper's question outlasts the
+    /// turn, and would go with the agent. Then the agent stays, for that line
+    /// or until the sweep finds the thread idle.
     fn let_go(&self, room: &Room) {
-        if lock(&self.turns).waiting.is_empty() {
+        let asking = lock(&self.up).as_ref().is_some_and(|up| up.driver.asking());
+        if lock(&self.turns).waiting.is_empty() && !asking {
             self.release(room);
         }
     }
@@ -342,7 +345,8 @@ impl LiveJob {
     /// just begun keeps the agent it runs on.
     fn let_go_idle(&self, room: &Room) {
         let turns = lock(&self.turns);
-        if turns.running || !turns.waiting.is_empty() {
+        let asking = lock(&self.up).as_ref().is_some_and(|up| up.driver.asking());
+        if turns.running || !turns.waiting.is_empty() || asking {
             return;
         }
         let dropped = self.drop_agent(room);
@@ -686,15 +690,14 @@ impl Occupant for LiveJob {
             let halted = lock(&self.life).halted();
             room.finish_request(request, &driven, halted.then_some(Cut::Stop));
         }
+        // A card the turn left open is a button nobody is behind.
+        room.threads()
+            .expire_asked(&Occupant::thread(&**self), &self.persona_id, &driven.asked);
         if *lock(&self.life) == Life::Stopped {
             self.drop_agent(room);
             return Then::Stop;
         }
         self.remember_session(room, &driven);
-        if driven.asked {
-            room.threads()
-                .expire_asked(&Occupant::thread(&**self), &self.persona_id);
-        }
         let done = matches!(*lock(&self.life), Life::Ending { .. });
         let job = room::all_jobs(&room.log)
             .into_iter()
@@ -1055,6 +1058,15 @@ impl Room {
         // main conversation's and its other threads' are.
         if let Some(reports) = agent.driver.subscribe_subagents() {
             self.watch_subagents(job.persona_id.clone(), ThreadId::job(&job.id), reports);
+        }
+        if let Some(rows) = agent.driver.subscribe_asides() {
+            let lease = lease.clone();
+            self.watch_thread_cards(
+                job.persona_id.clone(),
+                ThreadId::job(&job.id),
+                rows,
+                move || lease.is_current(),
+            );
         }
         *lock(&live.holder) = agent.holder.clone();
         Ok(Up {

@@ -73,8 +73,9 @@ pub(super) struct Driven {
     pub last_spoken: Vec<String>,
     /// The error the turn ended on, when it ended on one.
     pub failure: Option<String>,
-    /// Whether the agent raised a permission card.
-    pub asked: bool,
+    /// The permission cards the turn raised, by request id: what its end
+    /// takes down, and no other card on the thread.
+    pub asked: Vec<String>,
     /// Whether the cancel handed in stopped it.
     pub cancelled: bool,
     /// How the driver said the turn ended.
@@ -296,8 +297,12 @@ pub(super) async fn drive_updates(
             {
                 driven.last_spoken.push(spoken);
             }
-            let asked = matches!(update, Update::Permission { .. });
-            driven.asked |= asked;
+            let asked = if let Update::Permission { request_id, .. } = &update {
+                driven.asked.push(request_id.clone());
+                true
+            } else {
+                false
+            };
             for event in event_of(
                 update,
                 &mut in_flight,

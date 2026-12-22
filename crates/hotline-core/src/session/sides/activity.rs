@@ -75,6 +75,18 @@ impl Room {
                 },
             );
         }
+        if let Some(rows) = agent.driver.subscribe_asides() {
+            let weak = Arc::downgrade(side);
+            self.watch_thread_cards(
+                side.persona_id.clone(),
+                side.thread.clone(),
+                rows,
+                move || {
+                    weak.upgrade()
+                        .is_some_and(|side| !side.closed.is_set() && side.capability.is_current())
+                },
+            );
+        }
         if let Some(processes) = agent.driver.processes() {
             let mut changes = processes.changes();
             let room = Arc::downgrade(self);

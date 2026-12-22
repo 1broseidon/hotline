@@ -175,9 +175,11 @@ fn sources_off(log: &Log) -> HashSet<String> {
 pub(super) fn start(room: &Arc<Room>) {
     room.cookie_lending.gate.replace(sources_off(&room.log));
     // Copies of the person's cookies a desk left on disk when it stopped
-    // mid-read (quit, restarted or killed) go when the next one starts.
+    // mid-read (quit, restarted or killed) go when the next one starts. On a
+    // thread of its own: a crowded temporary folder takes minutes to read,
+    // and the runtime waits for its own threads before it can stop.
     #[cfg(all(unix, not(test)))]
-    tokio::task::spawn_blocking(crate::computer::cookies::sweep_staging);
+    std::thread::spawn(crate::computer::cookies::sweep_staging);
     let room = Arc::downgrade(room);
     tokio::spawn(async move {
         loop {

@@ -16,7 +16,7 @@ const CAUGHT = "http://127.0.0.1:1455/auth/callback?code=secret-code&state=s";
 const local = { id: "local", name: "Local", kind: "local" as const, origin: "ws://local", token: "t" };
 const pi = { id: "pi", name: "pi4", kind: "remote" as const, origin: "ws://pi", token: "t", state: "open" as const };
 
-type Status = { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal"; open?: string; code?: string };
+type Status = { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal"; open?: string; code?: string; confirming?: boolean };
 /** What the desk answers a poll, in turn; the last again once they run out. */
 let polls: Status[];
 let began: "ready" | "taken" | Error;
@@ -159,6 +159,16 @@ test("a terminal login that asks for the browser shows no terminal", async () =>
 	await settle(260);
 	expect(sheet()).toBeNull();
 	expect(container.textContent).toContain("Finish in your browser");
+});
+
+test("a terminal login that is over leaves no terminal up while the desk checks it", async () => {
+	polls = [{ state: "running", output: "", method: "terminal", confirming: true }];
+	await signIn();
+	expect(sheet()).toBeNull();
+	expect(container.textContent).toContain("Finishing sign-in");
+	polls = [{ state: "succeeded", output: "" }];
+	await settle(260);
+	expect(container.textContent).not.toContain("Finishing sign-in");
 });
 
 test("Cancel ends it on the desk and stops listening", async () => {

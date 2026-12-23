@@ -60,7 +60,7 @@ type Browser = "opened" | "paste" | { code: string; page: string };
 type SignInFlow =
 	| { k: "idle" }
 	| { k: "starting" }
-	| { k: "running"; id: string; method?: Method | undefined; size: TerminalSize; /** On a desk on another computer. */ away: boolean; terminalSince?: number | undefined; browser?: Browser | undefined }
+	| { k: "running"; id: string; method?: Method | undefined; size: TerminalSize; /** On a desk on another computer. */ away: boolean; terminalSince?: number | undefined; browser?: Browser | undefined; /** Its terminal is over; the desk is checking the agent opens. */ confirming?: boolean | undefined }
 	| { k: "landed"; withKey: boolean }
 	| { k: "failed"; said: string };
 
@@ -157,8 +157,8 @@ function useRowSignIn(backendId: string, onLanded: (withKey: boolean) => void, t
 				} else if (status.state === "failed") {
 					failed(status.error ?? "Sign-in did not finish.");
 				} else {
-					const { method } = status;
-					setFlow((was) => (was.k === "running" ? { ...was, method, terminalSince: method === "terminal" ? (was.terminalSince ?? Date.now()) : undefined } : was));
+					const { method, confirming } = status;
+					setFlow((was) => (was.k === "running" ? { ...was, method, confirming, terminalSince: method === "terminal" ? (was.terminalSince ?? Date.now()) : undefined } : was));
 					if (status.open !== undefined) void open(id, status.open, status.code);
 					live.current.timer = setTimeout(() => poll(id), 200);
 				}
@@ -196,7 +196,8 @@ function useRowSignIn(backendId: string, onLanded: (withKey: boolean) => void, t
 	};
 	const input = (text: string) => {
 		const { id, desk } = live.current;
-		if (id !== null) void desk.command("backend.auth.input", { backendId, id, input: text }).catch((error: Error) => failed(error.message));
+		// A key pressed as the login ends is refused, and that is no failure: how it ended is the poll's to say.
+		if (id !== null) void desk.command("backend.auth.input", { backendId, id, input: text }).catch(() => {});
 	};
 	return { flow, start, cancel, input, giveBack };
 }
@@ -238,6 +239,7 @@ export function useAgentSignIn({ backendId, name, onLanded }: { backendId: strin
 		}
 		case "running": {
 			const { browser, terminalSince = Number.POSITIVE_INFINITY } = flow;
+			if (flow.confirming) return { line: { text: "Finishing sign-in", tone: "moving" }, key: stop, sheet: null };
 			if (browser === "paste")
 				return {
 					line: { text: "Finish in your browser", tone: "moving" },

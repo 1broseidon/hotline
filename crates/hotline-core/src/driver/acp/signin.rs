@@ -310,6 +310,7 @@ async fn sign_in(
     }));
     rx.await
         .map_err(|_| "The sign-in terminal stopped unexpectedly.".to_string())??;
+    attempt.confirm();
     match models::look(root, backend_id, launch, pairing, CONFIRM_BOUND).await {
         Ok(offer) => Ok(offer),
         Err(Missed::SignIn(_)) => Err("The agent still wants sign-in. You can try again.".into()),

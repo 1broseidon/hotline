@@ -53,6 +53,11 @@ pub struct AuthStatus {
     /// said with it, and nothing comes back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// The login's terminal is over and took its last input; what is left is
+    /// the desk's look that confirms it, which can take a while. Nothing is
+    /// wanted of the person.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub confirming: bool,
 }
 
 /// Where the person signing an agent in is.

@@ -51,6 +51,7 @@ impl Attempt {
                 method: None,
                 open: None,
                 code: None,
+                confirming: false,
             }),
             input: Mutex::new(None),
             paged: AtomicBool::new(false),
@@ -84,6 +85,7 @@ impl Attempt {
             method: status.method,
             open: status.open.take(),
             code: status.code.take(),
+            confirming: status.confirming,
         };
         if self.owner.is_cancelled() || self.cancel.is_cancelled() {
             answer.output = String::new();
@@ -148,6 +150,10 @@ impl Attempt {
     pub fn method(&self) -> Option<&'static str> {
         lock(&self.status).method
     }
+    /// The login in the terminal is over, and only the look that confirms it is left.
+    pub fn confirm(&self) {
+        lock(&self.status).confirming = true;
+    }
     /// The attempt's end. Output not yet drained goes with it, however it
     /// ended: it can hold a login address or code, and the attempt is kept
     /// until the next one for its agent or teammate.
@@ -157,6 +163,7 @@ impl Attempt {
         lock(&self.back).take();
         status.open = None;
         status.code = None;
+        status.confirming = false;
         status.state = if result.is_ok() {
             "succeeded"
         } else {
@@ -410,6 +417,21 @@ mod tests {
                     "failed"
                 }
             );
+        }
+    }
+
+    /// Whoever is watching hears that the login itself is over while the desk
+    /// still looks, and no longer once it has: the last word is the outcome.
+    #[test]
+    fn a_login_being_confirmed_says_so_until_it_ends() {
+        for result in [Ok(()), Err("failed".to_string())] {
+            let attempt = Attempt::new(CancellationToken::new());
+            assert!(!attempt.poll().confirming);
+            attempt.confirm();
+            let status = attempt.poll();
+            assert_eq!((status.state, status.confirming), ("running", true));
+            attempt.finish(result);
+            assert!(!attempt.poll().confirming);
         }
     }
 

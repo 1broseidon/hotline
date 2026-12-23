@@ -690,6 +690,7 @@ impl RoomHandle for Quiet {
             method: None,
             open: None,
             code: None,
+            confirming: false,
         })
     }
     fn agent_auth_input(&self, persona_id: &str, id: &str, input: &str) -> Result<(), String> {
@@ -734,6 +735,7 @@ impl RoomHandle for Quiet {
             method: Some("terminal"),
             open: None,
             code: None,
+            confirming: false,
         })
     }
     fn backend_auth_input(&self, backend_id: &str, id: &str, input: &str) -> Result<(), String> {

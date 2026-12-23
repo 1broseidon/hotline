@@ -238,7 +238,7 @@ type Results = {
 	 * computer: the address the login asked a browser to open, for this one's.
 	 * `code`, with it: what to type there, when nothing has to come back.
 	 */
-	"backend.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key"; open?: string; code?: string };
+	"backend.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key"; open?: string; code?: string; confirming?: boolean };
 	/** The address that browser came back to, for the login to take. */
 	"backend.auth.return": null;
 	"backend.auth.input": null;

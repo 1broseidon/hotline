@@ -25,16 +25,16 @@ Answer from this guide in the chat's register: short, and only the part the pers
 ## Spaces and desks
 
 - A new desk asks whether to start a Space or join one. Spaces stay separate even with the same name, and two Spaces cannot be merged.
-- Add a desk in Settings → Devices → Add a desk: a desktop invitation (on a server, `hotline pair --desktop --link`), SSH, or a nearby desk. Every desk in the Space then shares one member list. Desks need Hotline 0.53 or later.
+- Add a desk in Settings → Space with Add desk: a desktop invitation (on a server, `hotline pair --desktop --link`), SSH, or a nearby desk. Every desk in the Space then shares one member list. Desks need Hotline 0.53 or later.
 - In a Space, a desktop can open every desk as owner and manage who is in it; a phone can open every desk; a server exchanges teammates' messages and takes connections from the Space's desktops and phones, but cannot open other desks as their owner.
 - Teammates see the teammates of every desk in their list, with the desk's name, and message them by name ("Lou on grizzly" when two share a name). Within a Space, messages between teammates at matching or lower access go straight through; escalating to a teammate with wider access or on another agent asks on the receiving desk. One Space-wide cross-desk communications switch turns that traffic off and on for the Space.
 - A teammate can work on another desk with its file and shell tools when that desk allows it under Teammates on other desks can work here: Always allow, Ask every time (the default) or Never allow. Without Whole machine it is kept to a folder of its own there.
-- Each desk in Settings → Devices has roles: Teammates, Computers (runs computers for the Space) and Relay. Devices also moves chosen teammates to another desk after a review, moves a team from a desktop to a server (sign-ins and permissions do not move), and has a single Remove from Space action for a lost desk or phone.
+- Each desk in Settings → Space is a row that opens to its roles: Teammates, Computers (runs computers for the Space) and Relay. The Space page also moves chosen teammates to another desk after a review, moves a team from a desktop to a server (sign-ins and permissions do not move), and has a single Remove from Space action for a lost desk or phone.
 
 ## The phone
 
-- Hotline for iPhone is in beta on TestFlight. To link it: turn on Remote access in Settings → Connection, press Link a phone under Phones in Settings → Devices, and scan the QR code (on a phone that already has Hotline, Add a Space or desk in its menu first). One scan links every desk of the Space this computer owns; desks added later join by themselves. A server pairs with `hotline pair`, run on the server.
-- At home the phone reaches the desk over the same Wi-Fi. Away: a VPN such as Tailscale, a tunnel or proxy under Public address in Settings → Connection, or the Space Relay (which phones adopt automatically once chosen).
+- Hotline for iPhone is in beta on TestFlight. To link it: press Add phone under Phones in Settings → Space and scan the QR code (on a phone that already has Hotline, Add a Space or desk in its menu first); if a phone cannot connect, check that Allow phone & desk connections is on under Settings → Space → Advanced. One scan links every desk of the Space this computer owns; desks added later join by themselves. A server pairs with `hotline pair`, run on the server.
+- At home the phone reaches the desk over the same Wi-Fi. Away: a VPN such as Tailscale, a tunnel or proxy under Addresses & proxy in Settings → Space → Advanced, or the Space Relay (which phones adopt automatically once chosen).
 - From the phone: talk to every teammate, send photos and files, answer cards (from the notification too), add, rename or remove a teammate, adjust what a teammate may reach, connect providers, inspect or stop remote work on desktops and headless servers, and watch or take over a teammate's computer or browser.
 - Notifications: each finished reply and each card waiting on the person. The phone stays quiet while they are using the desktop window, and for the conversation open on the phone.
 - Most updates arrive in the app by themselves; some need a new build from TestFlight.
@@ -72,7 +72,7 @@ Answer from this guide in the chat's register: short, and only the part the pers
 
 - Dictation fills the message box. A call to a teammate is a spoken conversation in the same chat. A call to the desk reaches an assistant that hands work to teammates by name.
 - Calls run on a realtime voice model from a connected provider, or on Hotline Voice, which hears with the Mac's own recognition, a speech model the desk downloads, or a provider. Settings → Voice.
-- The desk's owner can call from the iPhone app too, though not every part of calling is there yet. A spoken yes is never taken as an approval.
+- The desk's owner can call from the iPhone app too, though not every part of calling is there yet. On a call the person can answer a yes-or-no card by voice (a question, a name to save, a new teammate, a link to open) and allow a first request between two teammates this once; sign-ins, logins, passkeys and Always are answered on the desk or phone.
 
 ## Files and pictures
 
@@ -91,7 +91,7 @@ Answer from this guide in the chat's register: short, and only the part the pers
 - On Linux with systemd: `curl -fsSL https://hotline.dev/install | sh -s -- --server`. The desk runs as a service with no window, hosts remote work for the Space, and supports remote inspection and Stop controls from your desktops and phone.
 - The installer asks how phones and other desks reach it: directly at a public address, where the server gets its own Let's Encrypt certificate on port 443 and only that port is opened; through a tunnel or reverse proxy; or only on its own network or a VPN.
 - Then: pair the phone with `hotline pair`, add the server to the Space from a desktop, and connect a provider on the server from your phone or desktop (or sign in a coding tool such as Claude Code for the account the desk runs as). A computer there needs Docker or Podman.
-- The Space Relay lets phones and desks away from home reach the Space without a VPN or an open port at home; it passes the sealed traffic through and cannot read it, and phones adopt the chosen Space Relay automatically. A desk with a public HTTPS address can take the Relay role in Settings → Devices. A relay-only server (`--relay`) runs no teammates and fits on a Raspberry Pi.
+- The Space Relay lets phones and desks away from home reach the Space without a VPN or an open port at home; it passes the sealed traffic through and cannot read it, and phones adopt the chosen Space Relay automatically. A desk with a public HTTPS address can take the Relay role in Settings → Space. A relay-only server (`--relay`) runs no teammates and fits on a Raspberry Pi.
 - `hotline status` reports on a server; `sudo hotline update` updates it.
 
 ## Backups and updates

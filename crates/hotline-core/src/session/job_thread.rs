@@ -939,6 +939,7 @@ pub(super) fn firing_text(
             final_run: last && run.kind == ScheduleKind::Loop,
         },
         &crate::session::ownership::WorkFor::Person,
+        false,
     );
     let _ = write!(text, "\n\n{opening}");
     if let Some(standing) = standing {

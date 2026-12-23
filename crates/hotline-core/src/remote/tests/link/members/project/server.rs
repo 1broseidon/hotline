@@ -428,7 +428,7 @@ async fn never_allow_on_a_server_refuses_with_its_reason() {
     let tools = t.begin().await;
     assert_eq!(
         t.entry(&tools).await,
-        json!({"name": t.studio_name(), "canWork": false, "why": "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on any desktop of the Space, or from their phone."})
+        json!({"name": t.studio_name(), "canWork": false, "why": "It does not let teammates on other desks work there. The person can change that in Settings › Space, on that desk's row (Teammates on other desks can work here), from any desktop of the Space or from their phone."})
     );
     let refused = tools
         .desk(&t.on("shell", json!({"command": APPEND})))

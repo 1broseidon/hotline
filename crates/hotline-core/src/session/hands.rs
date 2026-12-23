@@ -134,14 +134,14 @@ impl Room {
 /// Why `desk_list` says a teammate cannot work on a desk: one fixed,
 /// true sentence each, so nothing a desk wrote reaches the agent.
 const WHY_OFFLINE: &str = "It is offline.";
-const WHY_NOT_MEMBER: &str = "It is not on this Space's list of desks as this desk has it. The person adds it in Settings, under Devices.";
+const WHY_NOT_MEMBER: &str = "It is not on this Space's list of desks as this desk has it. The person adds it in Settings › Space.";
 const WHY_COMMS_OFF: &str = "Cross-desk communications are off between this desk and that one.";
 const WHY_UPDATE: &str = "It needs a Hotline update.";
 const WHY_SERVER_UPDATE: &str =
     "It is a Hotline Server too old to host teammates' work. It needs a Hotline update.";
 const WHY_REACH_UPDATE: &str =
     "It needs a Hotline update before it can keep your work there in a folder of your own.";
-const WHY_NEVER: &str = "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on any desktop of the Space, or from their phone.";
+const WHY_NEVER: &str = "It does not let teammates on other desks work there. The person can change that in Settings › Space, on that desk's row (Teammates on other desks can work here), from any desktop of the Space or from their phone.";
 const WHY_NOBODY: &str = "Nobody who could answer its ask is connected to it now: no window or phone of the person's, and no phone that gets its notifications. Tell the person.";
 const WHY_SILENT: &str = "It did not answer.";
 const WHY_CHANGED: &str = "The connection changed while checking this desk. Try again.";
@@ -160,7 +160,8 @@ const SILENT: &str =
     "This desk did not answer in time. Do not substitute a local checkout or replay the action.";
 
 const NO_DESK: &str = "No desk in this Space has that name. Use desk_list for the names, then stop and tell the person if it is not there.";
-const TWO_DESKS: &str = "Two desks in this Space have that name. Ask the person to rename one in Settings, under Devices.";
+const TWO_DESKS: &str =
+    "Two desks in this Space have that name. Ask the person to rename one in Settings › Space.";
 
 struct UserCall<'a> {
     room: &'a Room,

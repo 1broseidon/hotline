@@ -29,7 +29,7 @@ pub(crate) const INVALID: &str = "The desk tool request is incomplete or unsuppo
 pub(crate) const WORK_OFF: &str = "That desk does not let teammates on other desks work there. The person can change that in Settings, under Devices, on that desk.";
 /// What a teammate reads for [`WORK_OFF`]: the setting is changed from any
 /// of the person's desktops or their phone, and a server has no Settings.
-pub(crate) const WORK_OFF_SHOWN: &str = "That desk does not let teammates on other desks work there. The person can change that in Settings, under Devices, on any desktop of the Space, or from their phone.";
+pub(crate) const WORK_OFF_SHOWN: &str = "That desk does not let teammates on other desks work there. The person can change that in Settings › Space, on that desk's row (Teammates on other desks can work here), from any desktop of the Space or from their phone.";
 pub(crate) const WORK_DENIED: &str =
     "The person said no, so nothing ran. Ask them before you try again.";
 pub(crate) const WORK_UNANSWERED: &str =

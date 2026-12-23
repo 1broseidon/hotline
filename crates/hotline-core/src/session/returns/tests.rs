@@ -55,11 +55,17 @@ fn each_row_has_one_opening_line() {
         (
             Starter::Desk,
             &person,
-            "Hotline: this is a desk notice. There is nothing to answer or post.",
+            "Hotline: this is a desk notice, not a colleague's words. There is nothing to answer. Post to the person only if it changes something they are waiting on or must act on, such as an item for their work that could not be delivered.",
         ),
     ] {
-        assert_eq!(opening(starter, owner), expected);
+        assert_eq!(opening(starter, owner, false), expected);
     }
+    // In a work thread taken from a colleague's item, the turn's last
+    // message is the answer, sent by itself when the turn ends.
+    assert_eq!(
+        opening(Starter::Helpers, &colleague, true),
+        "Hotline: your helpers came back. This work is for Pork Chop (item 6d1b005a), not the person. Your result goes to Pork Chop: when it is done, say the result in your last message, which Hotline sends to them by itself. Your reply stays out of the person's chat. Post only for a decision that is theirs or a problem only they can fix."
+    );
 }
 
 #[test]

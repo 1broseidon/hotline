@@ -442,7 +442,7 @@ async fn a_user_turn_reaches_the_other_desk_through_mcp_without_a_second_model()
     // A desk that never allows it is listed with the reason, by name.
     assert_eq!(
         t.entry(&tools).await,
-        json!({"name": t.studio_name(), "canWork": false, "why": "It does not let teammates on other desks work there. The person can change that in Settings, under Devices, on any desktop of the Space, or from their phone."})
+        json!({"name": t.studio_name(), "canWork": false, "why": "It does not let teammates on other desks work there. The person can change that in Settings › Space, on that desk's row (Teammates on other desks can work here), from any desktop of the Space or from their phone."})
     );
     t.allow(DeskMode::Always);
     assert_eq!(

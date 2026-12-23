@@ -20,10 +20,13 @@ pub(crate) enum Starter<'a> {
     Desk,
 }
 
-pub(crate) fn opening(starter: Starter<'_>, owner: &WorkFor) -> String {
+/// `work_thread` says the turn is in a work thread: a colleague's work there
+/// is answered by the turn's last message, which Hotline sends by itself
+/// when the turn ends (`Room::finish_request`).
+pub(crate) fn opening(starter: Starter<'_>, owner: &WorkFor, work_thread: bool) -> String {
     let start = match starter {
         Starter::Person => return "Your reply is the chat.".into(),
-        Starter::Desk => return "Hotline: this is a desk notice. There is nothing to answer or post.".into(),
+        Starter::Desk => return "Hotline: this is a desk notice, not a colleague's words. There is nothing to answer. Post to the person only if it changes something they are waiting on or must act on, such as an item for their work that could not be delivered.".into(),
         Starter::Answers(who) => return format!("Hotline: {who} answered. This work is for the person. They read this turn: tell them the result in your own words."),
         Starter::Job { final_run: true, .. } => return "Hotline: this is the job's final report. Your last words are posted; do not post them again.".into(),
         Starter::Job { quiet: true, .. } => return "Hotline: this job is for the person. Post once only if there is something worth their attention.".into(),
@@ -47,12 +50,18 @@ pub(crate) fn opening(starter: Starter<'_>, owner: &WorkFor) -> String {
         WorkFor::Colleague { name, item } => {
             let item = super::inbox::short(item);
             // A quick line is answered with one `send`, as the index says
-            // under it. Anything else is answered by `update_inbox`, which
+            // under it. Work in a work thread is answered by the turn's last
+            // message. Anything else is answered by `update_inbox`, which
             // closes the item: a `send` replying to work is a question about
             // it and leaves it open, so the asker would hear the result as a
             // stray message and again when the item closed.
             let (answer, post) = if matches!(starter, Starter::Quick) {
                 ("answer the item", " Nothing goes to the person's chat.")
+            } else if work_thread {
+                (
+                    "when it is done, say the result in your last message, which Hotline sends to them by itself",
+                    " Your reply stays out of the person's chat. Post only for a decision that is theirs or a problem only they can fix.",
+                )
             } else {
                 (
                     "when it is done, give it as the item's `answer` in `update_inbox`, which closes it",
@@ -91,7 +100,7 @@ impl Room {
         starter: Starter<'_>,
         owner: &WorkFor,
     ) -> String {
-        let mut line = opening(starter, owner);
+        let mut line = opening(starter, owner, thread.kind == ThreadKind::Side);
         if !matches!(
             starter,
             Starter::Helpers | Starter::Thread | Starter::Command

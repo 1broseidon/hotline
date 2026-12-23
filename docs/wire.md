@@ -2288,8 +2288,9 @@ Across a link (`federation.mcp`, JSON-RPC inside the desks' link):
 - Never allow is still refused with the sentence it always had, "That
   desk does not let teammates on other desks work there. The person can
   change that in Settings, under Devices, on that desk."; an asking desk
-  of this version tells its teammate "... in Settings, under Devices, on
-  any desktop of the Space, or from their phone." instead.
+  of this version tells its teammate "... in Settings › Space, on that
+  desk's row (Teammates on other desks can work here), from any desktop of
+  the Space or from their phone." instead.
 
 Nothing a link sends reads or changes the setting, answers a card or reads
 Recent activity.

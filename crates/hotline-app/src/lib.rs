@@ -41,10 +41,6 @@ mod files;
 mod instance;
 mod laptop;
 #[cfg(target_os = "linux")]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Linux only: no console window to keep off"
-)]
 mod linux_package;
 mod own_page;
 mod signin_return;
@@ -54,10 +50,6 @@ mod updater;
 
 // Public so `tests/shell_path.rs` can run `restore` in a fresh process.
 #[cfg(unix)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Unix only: no console window to keep off"
-)]
 pub mod shell_path;
 
 use hotline_core::boot::boot;

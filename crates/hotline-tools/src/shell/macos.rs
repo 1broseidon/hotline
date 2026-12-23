@@ -141,7 +141,7 @@ fn probe(executable: &Path) -> Result<(), String> {
     let workspace = root.join("workspace");
     std::fs::create_dir(&workspace).map_err(|_| UNAVAILABLE.to_string())?;
     std::fs::write(root.join("denied"), "probe").map_err(|_| UNAVAILABLE.to_string())?;
-    let mut process = std::process::Command::new(executable);
+    let mut process = hotline_support::process::std_command(executable);
     process
         .env_clear()
         .args(["-p", &profile(&workspace, &runtimes(None), &[])]);
@@ -178,7 +178,7 @@ fn probe(executable: &Path) -> Result<(), String> {
 
 fn launcher(workspace: &Path, runtimes: &[PathBuf], folders: &[(PathBuf, bool)]) -> Command {
     // Never resolve the unsandboxed launcher through a project-controlled PATH.
-    let mut process = Command::new("/usr/bin/sandbox-exec");
+    let mut process = hotline_support::process::command("/usr/bin/sandbox-exec");
     process
         .env_clear()
         .args(["-p", &profile(workspace, runtimes, folders)]);

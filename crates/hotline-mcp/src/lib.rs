@@ -1402,6 +1402,39 @@ mod tests {
         assert_ne!(connected.failed[0].reason.trim(), "");
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tool_server_is_given_no_open_connection() {
+        use std::os::fd::AsRawFd;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // SAFETY: a copy of a descriptor this test owns, not close-on-exec, at a
+        // number no shell uses for itself.
+        let held = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_DUPFD, 100) };
+        assert!(held >= 100);
+        let folder = tempfile::tempdir().unwrap();
+        let said = folder.path().join("said");
+        let server = McpServer {
+            id: "looks".into(),
+            name: "Looks".into(),
+            transport: McpTransport::Stdio {
+                command: "/bin/sh".into(),
+                args: vec![
+                    "-c".into(),
+                    format!(
+                        "if test -e /dev/fd/{held}; then echo held; else echo none; fi > '{}'",
+                        said.display()
+                    ),
+                ],
+                env: HashMap::new(),
+            },
+            refuse: None,
+        };
+        // It ends without a word of MCP, so it is a failed row; what it was
+        // started with is what is asked here.
+        connect("looks", &[server]).await;
+        assert_eq!(std::fs::read_to_string(said).unwrap(), "none\n");
+    }
+
     #[tokio::test]
     async fn a_picture_result_keeps_the_image_beside_the_text() {
         let (server, client, tool) = echo_on_duplex("mcp-picture").await;

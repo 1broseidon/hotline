@@ -2139,15 +2139,11 @@ struct WebBrowsers {
 }
 
 #[cfg(target_os = "macos")]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "macOS only: no console window to keep off"
-)]
 async fn web_browsers() -> WebBrowsers {
     const ASK: &str = "ObjC.import('AppKit'); const u = $.NSURL.URLWithString('https://example.com'); const all = $.NSWorkspace.sharedWorkspace.URLsForApplicationsToOpenURL(u); const out = []; for (let i = 0; i < all.count; i++) out.push(all.objectAtIndex(i).path.js); JSON.stringify(out)";
     let asked = tokio::time::timeout(
         Duration::from_secs(5),
-        tokio::process::Command::new("osascript")
+        crate::process::command("osascript")
             .args(["-l", "JavaScript", "-e", ASK])
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

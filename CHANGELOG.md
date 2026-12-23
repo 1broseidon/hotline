@@ -61,6 +61,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - A phone or another desktop no longer takes a desk for gone while the desk is busy with something slow, and Allow or Deny goes through at once whatever else is being done for that teammate.
 - A question a scheduled job asks shows in the run that asked it, with its answer keys. The run says it needs you and stands open until you answer. Before, the job's page said it needed you and showed nothing to answer.
 - A Space lists its computers in one order, the order they joined, on every desk and phone.
+- An agent, command, tool server or browser the desk starts is given none of the desk's own open connections. On a Mac, one started at the wrong moment could keep one and answer on it.
 - A desk that is slow to answer opens on the first try. Before, a Linux desk with a slow keyring was hung up on after five seconds and shown as unreachable for up to five minutes at a time, while phones could still reach it. A desk whose link comes back is opened again within seconds.
 - Reading saved keys no longer holds up a desk's other connections.
 - The server installer can finish and explain how to fix the service’s PATH if Node.js was installed but the service still cannot find it.

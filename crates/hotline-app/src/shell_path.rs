@@ -19,7 +19,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const MARKER: &[u8] = b"\0HOTLINE_PATH\0";
@@ -123,7 +123,7 @@ fn read_shell_path(shell: &OsStr, timeout: Duration) -> Result<OsString, String>
     // A file avoids pipe deadlocks from noisy shell startup files, and lets us
     // stop waiting even if a startup script leaves a background child behind.
     let mut output = tempfile::tempfile().map_err(|e| e.to_string())?;
-    let mut child = Command::new(shell)
+    let mut child = hotline_support::process::std_command(shell)
         .args(["-ilc", "printf '\\0HOTLINE_PATH\\0%s\\0' \"$PATH\""])
         .stdin(Stdio::null())
         .stdout(output.try_clone().map_err(|e| e.to_string())?)
@@ -205,7 +205,7 @@ mod tests {
                 Err(other) => panic!("{other}"),
             }
         };
-        let result = Command::new("/bin/sh")
+        let result = hotline_support::process::std_command("/bin/sh")
             .args(["-c", "docker-credential-test"])
             .env("PATH", path)
             .output()

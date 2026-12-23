@@ -417,18 +417,43 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_browser_is_given_its_two_pipes_and_no_other_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // SAFETY: a copy of a descriptor this test owns, not close-on-exec, at a
+        // number no shell uses for itself.
+        let held = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_DUPFD, 100) };
+        assert!(held >= 100);
+        let mut command = crate::process::command("/bin/sh");
+        command
+            .args([
+                "-c",
+                &format!(
+                    "if test -e /dev/fd/{held}; then said=held; else said=none; fi; \
+                     printf '{{\"id\":1,\"result\":{{\"said\":\"%s\"}}}}\\0' $said >&4; read command <&3"
+                ),
+            ])
+            .kill_on_drop(true);
+        let (_child, mut pipe) = spawn(&mut command).unwrap();
+        let answer = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            pipe.call("Storage.getCookies", json!({})),
+        )
+        .await
+        .expect("the answer arrived in time")
+        .unwrap()
+        .unwrap();
+        assert_eq!(answer["said"], "none");
+    }
+
     /// A real child answering far more than one pipe buffer holds in ONE
     /// blocking write, after a pause, as a browser answers with a signed-in
     /// jar (a few hundred kilobytes), is read whole and in time. On macOS the
     /// FIFO raised no new wake-up as that write refilled it, and the read
     /// slept until the deadline.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "Unix only: no console window to keep off"
-    )]
     #[tokio::test]
     async fn an_answer_larger_than_a_pipe_buffer_arrives_whole() {
-        let mut command = Command::new("/bin/sh");
+        let mut command = crate::process::command("/bin/sh");
         command
             .arg("-c")
             .arg(
@@ -472,11 +497,7 @@ mod tests {
                 .build()
                 .unwrap();
             runtime.block_on(async {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "Unix only: no console window to keep off"
-                )]
-                let mut command = Command::new("/usr/bin/perl");
+                let mut command = crate::process::command("/usr/bin/perl");
                 command
                     .arg("-e")
                     .arg(

@@ -54,6 +54,48 @@ computer are independent axes. Changing one never changes another; in particular
 `machine` reach grants no gateway server, and neither ACP mode nor a
 computer counts as `machine` reach for collaboration.
 
+## What a started program is given
+
+A program the desk starts (an agent, a teammate's command at either reach, a
+tool server, a sign-in, a browser) is given its standard streams and nothing
+else the desk has open. The desk's listeners matter most: a program holding
+the door's could take a connection the window or the phone meant for the desk,
+and the token it opens with. macOS makes a socket and marks it close-on-exec
+in two calls, so before this a program started between them kept it for life.
+
+- **Default:** nothing above standard error. No setting widens it, and no
+  grant is involved.
+- **Enforcement:** `hotline_support::process`, which makes every command: the
+  first thing the forked child does is mark each descriptor above 2
+  close-on-exec (`close_range` on Linux; on macOS those the kernel lists for
+  the process; by number, to at most 65,536, where neither answers).
+  `clippy.toml` refuses any other way to make a command. A sign-in runs on a
+  terminal `portable-pty` starts, which closes its own.
+- **Handed over on purpose**, by a `pre_exec` that runs after the marking: the
+  browser helper's pipe at 3, a cookie read's two pipes at 3 and 4, and the
+  file bubblewrap reads a confined command's secrets from.
+- **Tests**, each with a listener open in the desk and not close-on-exec:
+  `hotline-support/src/process.rs`
+  `a_program_is_given_no_open_connection`,
+  `a_descriptor_handed_over_on_purpose_is_kept_and_no_other`,
+  `each_way_of_marking_works_alone`;
+  `hotline-tools/src/shell/tests.rs`
+  `a_command_with_the_whole_machine_is_given_no_open_connection`,
+  `a_confined_command_is_given_no_open_connection`;
+  `hotline-mcp/src/lib.rs` `a_tool_server_is_given_no_open_connection`;
+  `tests/acp_startup.rs`
+  `a_stalled_agent_start_fails_visibly_and_holds_up_nobody_else`;
+  `driver/auth.rs` `a_login_is_given_no_open_connection`;
+  `browser/helper/tests.rs`
+  `the_helper_is_given_its_pipe_and_no_other_connection`;
+  `computer/cookies/devtools.rs`
+  `the_browser_is_given_its_two_pipes_and_no_other_connection`.
+- **Residual risk:** libraries that start programs themselves are outside it:
+  the app opening a file or a link through the system's opener, and the app
+  starting itself again after an update or a restored backup. Each runs a
+  program of the system's or Hotline's own, never a teammate's. Windows is unchanged: a socket there is
+  made not inheritable in the call that opens it.
+
 ## Extra folders
 
 - **Default and old records:** `folders` absent is none, and every record

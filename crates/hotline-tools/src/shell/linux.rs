@@ -226,7 +226,7 @@ fn launcher_with(
         || PathBuf::from("/tmp/hotline-home"),
         |root| root.join(".hotline-home"),
     );
-    let mut process = Command::new(bwrap);
+    let mut process = hotline_support::process::command(bwrap);
     if abstract_sockets_closed() {
         close_abstract_sockets(&mut process);
     }

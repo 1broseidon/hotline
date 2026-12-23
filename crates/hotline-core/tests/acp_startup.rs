@@ -14,6 +14,7 @@ use hotline_core::desk::Desk;
 use hotline_core::driver::acp::Bounds;
 use hotline_core::wire::Door;
 use serde_json::json;
+use std::os::fd::AsRawFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,14 @@ async fn a_stalled_agent_start_fails_visibly_and_holds_up_nobody_else() {
     let root = std::env::temp_dir().join(format!("hotline-acp-startup-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(root.join("workspace")).unwrap();
     let pids = stalled::install(&root);
+    // An open connection of the desk's that is not close-on-exec, as macOS
+    // leaves every one for a moment: the agent must not be given it.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    // SAFETY: a copy of a descriptor this test owns, at a number no shell
+    // uses for itself.
+    let held = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_DUPFD, 100) };
+    assert!(held >= 100);
+    stalled::asks_for(&pids, held);
     let (base, server) = stalled::model_endpoint("At your service.").await;
     let desk = Desk::open_with_acp_bounds(
         &root,
@@ -78,6 +87,7 @@ async fn a_stalled_agent_start_fails_visibly_and_holds_up_nobody_else() {
         .send("session.start", json!({"personaId":pork_chop}))
         .await;
     let (group, grandchild) = stalled::spawned(&pids).await;
+    assert!(!stalled::was_given(&pids), "the agent held the desk's own");
 
     // Jeeves, on the same socket, starts, is spoken to and answers while it
     // hangs, and what was said to him is on his tape.

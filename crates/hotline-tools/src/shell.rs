@@ -18,16 +18,8 @@
 //! Machine reach is the command as typed, with no wall.
 
 #[cfg(target_os = "linux")]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Linux only: no console window to keep off"
-)]
 mod linux;
 #[cfg(target_os = "macos")]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "macOS only: no console window to keep off"
-)]
 mod macos;
 
 use super::{ToolError, Workspace};

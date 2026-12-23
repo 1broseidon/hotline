@@ -1,6 +1,8 @@
 //! An ACP agent whose command never answers `initialize`, as Pork Chop's did
 //! when a `mise` shim re-executed itself forever: a shell script that starts a
 //! grandchild, writes both pids down, says a word on stderr and then waits.
+//! Asked about a descriptor ([`asks_for`]), it first writes down whether it
+//! was given it.
 //!
 //! It reaches the core the way a catalogue agent shipped as an archive does.
 //! The catalogue is written before the core starts, with the command already
@@ -56,6 +58,10 @@ pub fn install(root: &Path) -> PathBuf {
     std::fs::write(
         &command,
         "#!/bin/sh\n\
+         if [ -f \"$STALL_PIDS.asked\" ]; then\n\
+         [ -e \"/dev/fd/$(cat \"$STALL_PIDS.asked\")\" ] && given=yes || given=no\n\
+         echo $given > \"$STALL_PIDS.given\"\n\
+         fi\n\
          sleep 600 &\n\
          echo $$ >> \"$STALL_PIDS\"\n\
          echo $! >> \"$STALL_PIDS\"\n\
@@ -65,6 +71,16 @@ pub fn install(root: &Path) -> PathBuf {
     .unwrap();
     std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
     pids
+}
+
+/// Has the agent say, as it starts, whether descriptor `fd` is open in it.
+pub fn asks_for(pids: &Path, fd: i32) {
+    std::fs::write(pids.with_extension("pids.asked"), fd.to_string()).unwrap();
+}
+
+/// What it said, once it is [`spawned`].
+pub fn was_given(pids: &Path) -> bool {
+    std::fs::read_to_string(pids.with_extension("pids.given")).unwrap() == "yes\n"
 }
 
 /// The launcher's pid, which is its process group, and its grandchild's, once

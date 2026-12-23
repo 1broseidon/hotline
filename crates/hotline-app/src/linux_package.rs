@@ -10,7 +10,7 @@
 //! The bytes arrive already verified against the update's signature.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// Long enough to read the password prompt and install; short enough that a
@@ -121,7 +121,7 @@ fn install_with(
     let errors_path = scratch.path().join("installer.log");
     let errors = std::fs::File::create(&errors_path)
         .map_err(|error| format!("Could not start the installer: {error}"))?;
-    let mut child = Command::new(&programs.pkexec)
+    let mut child = hotline_support::process::std_command(&programs.pkexec)
         .arg(&programs.installer)
         .arg(programs.argument)
         .arg(&file)

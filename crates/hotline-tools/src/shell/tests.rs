@@ -640,3 +640,46 @@ async fn a_bounded_pipe_keeps_only_its_end_while_it_is_read() {
         .unwrap();
     assert_eq!(all.len(), printed.len());
 }
+
+/// The desk's own connections, the door the person's window comes in by among
+/// them, are not a command's to answer on, at either reach.
+#[cfg(unix)]
+async fn holds_nothing_of_the_desks(reach: Reach) {
+    use std::os::fd::AsRawFd;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    // SAFETY: a copy of a descriptor this test owns, not close-on-exec, at a
+    // number no shell uses for itself.
+    let held = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_DUPFD, 100) };
+    assert!(held >= 100);
+    // Seatbelt hides /dev/fd, and dash takes no number above 9 in `<&`.
+    let ask = |fd: i32, word: &str| {
+        if cfg!(target_os = "macos") {
+            format!("(: <&{fd}) 2>/dev/null && echo {word}")
+        } else {
+            format!("test -e /dev/fd/{fd} && echo {word}")
+        }
+    };
+    let root = TestDirectory::new();
+    let said = run(
+        workspace(root.path(), reach),
+        &format!("{}; {}; true", ask(1, "looked"), ask(held, "held")),
+    )
+    .await
+    .unwrap();
+    assert!(said.contains("looked"), "{said}");
+    assert!(!said.contains("held"), "{said}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_with_the_whole_machine_is_given_no_open_connection() {
+    holds_nothing_of_the_desks(Reach::Machine).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[cfg_attr(target_os = "linux", ignore = "needs bubblewrap")]
+async fn a_confined_command_is_given_no_open_connection() {
+    require_sandbox();
+    holds_nothing_of_the_desks(Reach::Workspace).await;
+}

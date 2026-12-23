@@ -146,7 +146,7 @@ fn ours(said: &str) -> Result<String, String> {
 pub async fn probe(program: &Path) -> Result<String, String> {
     let ran = tokio::time::timeout(
         PROBE_WAIT,
-        tokio::process::Command::new(program)
+        crate::process::command(program)
             .arg("--probe")
             .stdin(Stdio::null())
             .kill_on_drop(true)
@@ -410,7 +410,7 @@ impl Helper {
     async fn spawn(&self) -> Result<Arc<Conn>, String> {
         let failed = |error: std::io::Error| format!("Your browser could not start: {error}");
         let (ours, theirs) = std::os::unix::net::UnixStream::pair().map_err(failed)?;
-        let mut command = tokio::process::Command::new(&self.program);
+        let mut command = crate::process::command(&self.program);
         command
             .arg("--data")
             .arg(&self.data)

@@ -444,3 +444,27 @@ async fn whatever_a_dead_helper_left_in_its_group_goes_with_it() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn the_helper_is_given_its_pipe_and_no_other_connection() {
+    use std::os::fd::AsRawFd;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    // SAFETY: a copy of a descriptor this test owns, not close-on-exec, at a
+    // number no shell uses for itself.
+    let held = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_DUPFD, 100) };
+    assert!(held >= 100);
+    let root = tempfile::tempdir().unwrap();
+    let said = root.path().join("said");
+    let (program, _) = script(
+        root.path(),
+        &format!(
+            "if test -e /dev/fd/{held}; then echo held; else echo none; fi > '{}'\nprintf '{{\"kind\":\"ready\",\"pid\":%s,\"display\":0}}\\n' $$ >&3\nread call <&3",
+            said.display()
+        ),
+    );
+    let helper = Helper::new(program, root.path().to_path_buf(), gate(root.path()));
+    let url = Url::parse("https://example.com/").unwrap();
+    // Said once the helper answered on its pipe and then went.
+    assert_eq!(helper.open("ada", &url).await, Err(STOPPED.into()));
+    assert_eq!(std::fs::read_to_string(said).unwrap(), "none\n");
+}

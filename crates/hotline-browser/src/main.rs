@@ -25,7 +25,7 @@
 #[cfg(target_os = "linux")]
 #[expect(
     clippy::disallowed_methods,
-    reason = "Linux only: no console window to keep off"
+    reason = "the helper is a program of its own and hands Xvfb one descriptor; it holds none of the desk's"
 )]
 mod display;
 #[cfg(target_os = "linux")]

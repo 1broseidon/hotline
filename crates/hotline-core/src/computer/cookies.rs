@@ -50,8 +50,6 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::time::Duration;
-#[cfg(unix)]
-use tokio::process::Command;
 
 /// Cookies are read from a throwaway headless instance; if the browser has
 /// not answered for them by now something is wrong, and we stop rather than
@@ -838,10 +836,6 @@ async fn read_chromium(candidate: &Candidate, profile_id: &str) -> Result<Vec<Va
 }
 
 #[cfg(unix)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Unix only: no console window to keep off"
-)]
 async fn read_chromium_with(
     candidate: &Candidate,
     profile_id: &str,
@@ -875,7 +869,7 @@ async fn read_chromium_with(
     copy_chromium_profile(&candidate.root, profile_id, staging.path())?;
     let live_rows = live_chromium_rows(staging.path(), profile_id);
 
-    let mut command = Command::new(&binary);
+    let mut command = crate::process::command(&binary);
     command
         .args(chromium_args(staging.path(), profile_id))
         .args(launch.extra)
@@ -2140,7 +2134,7 @@ mod tests {
         let binary = std::env::var("HOTLINE_COOKIE_PIPE_BROWSER")
             .expect("HOTLINE_COOKIE_PIPE_BROWSER names a Chromium binary");
         let profile = tempfile::tempdir().unwrap();
-        let mut command = Command::new(&binary);
+        let mut command = crate::process::command(&binary);
         command
             .args(chromium_args(profile.path(), "Default"))
             .arg("--use-mock-keychain")
@@ -2209,7 +2203,7 @@ mod tests {
         let binary = std::env::var("HOTLINE_COOKIE_PIPE_BROWSER")
             .expect("HOTLINE_COOKIE_PIPE_BROWSER names a Chromium binary");
         let staging = Staging::new(&Confinement::Native).unwrap();
-        let mut command = Command::new(binary);
+        let mut command = crate::process::command(binary);
         command
             .args(chromium_args(staging.path(), "Default"))
             .arg("--use-mock-keychain")

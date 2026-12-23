@@ -1,12 +1,13 @@
 # Read by clippy for every crate in the workspace; the lint levels themselves
 # are in Cargo.toml's [workspace.lints.clippy].
 
-# On Windows a console program started from the windowed app opens a console
-# window unless its creation flags say not to. hotline_support::process makes
-# every command with that flag set; a spawn that is not Windows code, or is
-# meant to show a window, says so with #[expect(clippy::disallowed_methods,
+# hotline_support::process makes every command the desk starts: on Windows
+# with the flag that keeps a console program from opening a window, elsewhere
+# with none of the desk's open connections or files handed to it. A program
+# that is not the desk's own process (the CLI, the browser helper) and makes
+# its commands itself says so with #[expect(clippy::disallowed_methods,
 # reason = "...")]. Tests may start processes freely.
 disallowed-methods = [
-  { path = "std::process::Command::new", reason = "on Windows it opens a console window: use hotline_support::process::std_command" },
-  { path = "tokio::process::Command::new", reason = "on Windows it opens a console window: use hotline_support::process::command, then process_windows::prepare for a child held in a kill-on-close job" },
+  { path = "std::process::Command::new", reason = "it is handed the desk's open connections, and on Windows opens a console window: use hotline_support::process::std_command" },
+  { path = "tokio::process::Command::new", reason = "it is handed the desk's open connections, and on Windows opens a console window: use hotline_support::process::command, then process_windows::prepare for a child held in a kill-on-close job" },
 ]

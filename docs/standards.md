@@ -209,15 +209,19 @@ module map itself is [development.md](development.md#layout).
   into several binaries that use different parts of it, or code whose use
   depends on `cfg`. Every suppression has a reason.
 - A child process is made by `hotline_support::process::command` (tokio) or
-  `std_command` (std), which set `CREATE_NO_WINDOW` on Windows: without it a
+  `std_command` (std). On Windows they set `CREATE_NO_WINDOW`: without it a
   console program started from the windowed app opens a console window, as
-  the 0.50 update check and ssh pairing did. `clippy.toml` refuses
-  `Command::new` (`disallowed_methods`, denied in the workspace), so this is
-  the compiler's rule, not a convention. A child held in a kill-on-close job
-  is made there too, then given `process_windows::prepare`. Code that never
-  builds for Windows, a build script and the `hotline` CLI (a console
-  program, whose children share its console) carry
-  `#[expect(clippy::disallowed_methods, reason = "…")]`. Tests start
+  the 0.50 update check and ssh pairing did. Elsewhere the child is given its
+  standard streams and none of the desk's open connections or files; a
+  descriptor meant for it is handed over by a `pre_exec` of the caller's,
+  which runs after that ([security.md](security.md), What a started program
+  is given). `clippy.toml` refuses `Command::new` (`disallowed_methods`,
+  denied in the workspace), so this is the compiler's rule, not a
+  convention. A child held in a kill-on-close job is made there too, then
+  given `process_windows::prepare`. A build script, the browser helper and
+  the `hotline` CLI's own commands (a console program, whose children share
+  its console) carry `#[expect(clippy::disallowed_methods, reason = "…")]`.
+  Tests start
   processes freely: each crate whose tests spawn has
   `#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "…"))]` in its
   root, and each integration-test root that spawns a plain `#![allow]`; an

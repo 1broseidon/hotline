@@ -582,6 +582,38 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_login_is_given_no_open_connection() {
+        use super::super::acp::registry::Launch;
+        use agent_client_protocol::v1::schema::AuthMethodTerminal;
+        use std::os::fd::AsRawFd;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // SAFETY: a copy of a descriptor this test owns, not close-on-exec, at a
+        // number no shell uses for itself.
+        let held = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_DUPFD, 100) };
+        assert!(held >= 100);
+        let launch = Launch {
+            command: "/bin/sh".into(),
+            args: vec!["-c".into()],
+            env: Vec::new(),
+        };
+        let look = format!("test -e /dev/fd/1 && ! test -e /dev/fd/{held}");
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            terminal(
+                launch,
+                std::env::temp_dir().to_string_lossy().into_owned(),
+                AuthMethodTerminal::new("terminal", "Fixture").args(vec![look]),
+                Attempt::new(CancellationToken::new()),
+                TerminalSize::CARD,
+            ),
+        )
+        .await
+        .expect("the login ended");
+        assert_eq!(result, Ok(()));
+    }
+
     /// The login's PTY is the size of the terminal it is shown in, so the
     /// agent draws its prompts, codes and links to fit it.
     #[cfg(unix)]

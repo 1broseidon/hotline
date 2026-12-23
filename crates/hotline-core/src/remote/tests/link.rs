@@ -1417,6 +1417,18 @@ async fn three_desks_linked_in_a_ring_show_every_teammate_once_and_take_each_han
         assert_eq!(crate::linked::records(&desk.log).len(), 2, "{persona}");
     }
 
+    // A link folded into the one the other desk made may still be settling,
+    // and work sent meanwhile waits for it, which is not what is asked here.
+    until("every link is up", || {
+        ring.iter().all(|(desk, _, _)| {
+            desk.remote
+                .desk_links()
+                .unwrap()
+                .iter()
+                .all(|link| link.state == DeskLinkState::Connected)
+        })
+    })
+    .await;
     // Ada hands Cleo work: it lands on Cleo's desk once, and Bob's desk,
     // linked with both, never holds it.
     let said = sent_across(&ada.room, "ada", "Cleo", "Round the ring").await;

@@ -154,8 +154,9 @@ const PAGES = ["general", "desks", "agents", "providers", "voice", "tools", "ski
 function controlsAtRest(row: Element): Element[] {
 	const end = row.querySelector(":scope > .set-end");
 	if (end === null) return [];
-	return [...end.querySelectorAll("button, input, select, textarea, fieldset")].filter(
-		(one) => one.parentElement?.closest("fieldset") === null,
+	// A set of choices (a segmented control, swatches, a radio group) is one control.
+	return [...end.querySelectorAll('button, input, select, textarea, fieldset, [role="radiogroup"]')].filter(
+		(one) => one.parentElement?.closest('fieldset, [role="radiogroup"]') === null,
 	);
 }
 

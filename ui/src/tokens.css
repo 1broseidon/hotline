@@ -7,7 +7,9 @@
  * locked in ui/design.md, and this file is amended, never forked.
  *
  * Dark is the designed theme and is written first. Light re-values the same
- * names so nothing else in the tree knows there are two. */
+ * names so nothing else in the tree knows there are two. The surfaces and
+ * inks are a theme's (Slate, Sand, Midnight or Plum, under Themes below);
+ * everything else is the mode's, the same whichever theme is drawn. */
 
 @import "@fontsource/ibm-plex-sans/400.css";
 @import "@fontsource/ibm-plex-sans/500.css";
@@ -20,18 +22,6 @@
 :root {
 	color-scheme: dark;
 
-	/* ------------------------------------------------------------- planes
-	 * Depth is lightness, not shadow. Five steps in one cool slate lane
-	 * (hue 250, a trace of chroma) so the window reads as one material and
-	 * green reads as a signal on it rather than a part of it. Things that
-	 * are further from you are darker; the well is the floor. */
-	--well: oklch(12% 0.006 250); /* the window's ground: behind the rail, in the gaps */
-	--edge: oklch(30% 0.024 252); /* the window's own outline where the shell draws no frame */
-	--canvas: oklch(16% 0.006 250); /* a pane: the conversation, settings, the menu */
-	--raised: oklch(20% 0.007 250); /* a card, a step's output, a grouped list */
-	--pop: oklch(24% 0.008 250); /* what sits on top: a menu, the composer, a key you press */
-	--pressed: oklch(28% 0.008 250); /* a pop surface under the pointer or the finger */
-
 	/* A raised surface catches the light along its top edge. One pixel, four
 	 * percent: felt, not seen. Where the surface's ring is a border, the light
 	 * lies on the border's top (border-top-color: color-mix(in srgb, <ring>,
@@ -41,33 +31,10 @@
 	--top-light: inset 0 1px 0 oklch(100% 0 0 / var(--top-lit));
 	--top-light-in: inset 0 calc(1px - var(--hairline)) 0 oklch(100% 0 0 / var(--top-lit));
 
-	/* ---------------------------------------------------------------- ink
-	 * Four voices. ink says it; ink-2 explains; ink-3 annotates; ink-4 is
-	 * furniture you only read when you look for it. */
-	--ink: oklch(95% 0.004 250);
-	--ink-2: oklch(78% 0.006 250);
-	--ink-3: oklch(62% 0.008 250);
-	--ink-4: oklch(46% 0.008 250);
-
-	/* Fills are alpha, so the same rule reads right on every plane. */
-	--fill-hover: oklch(100% 0 0 / 0.05);
-	--fill-active: oklch(100% 0 0 / 0.09);
-	--fill-press: oklch(100% 0 0 / 0.14); /* a soft key on a card, under the pointer */
-	--fill-selected: oklch(100% 0 0 / 0.08);
-	--fill-code: oklch(100% 0 0 / 0.05);
-
-	/* ---------------------------------------------------------- hairlines
-	 * A line is one device pixel, and it is a plane's edge, never a
-	 * decoration between things that are already different planes. */
-	--line: oklch(100% 0 0 / 0.09);
-	--line-strong: oklch(100% 0 0 / 0.16);
-	/* The scrollbar's thumb: solid, so it reads as a handle over any content
-	 * it passes, and quieter than a reading until a hand is near. */
-	--thumb: oklch(34% 0.008 250);
-	--thumb-hover: oklch(46% 0.008 250);
 	/* A switch's knob while it is off: the ink on a dark track. */
 	--knob: var(--ink);
-	--knob-shadow: none;
+	/* A line is one device pixel, and it is a plane's edge, never a
+	 * decoration between things that are already different planes. */
 	--hairline: 1px;
 
 	/* ------------------------------------------------------------- signal
@@ -83,11 +50,11 @@
 	--accent-ink: oklch(78.7% 0.128 163);
 
 	/* Speech is bubbles on two sides, as on the phone: yours are the accent
-	 * with its own dark ink, theirs the raised plane in the slate lane, so
-	 * the words sit up off the canvas and who said what reads at a glance. */
+	 * with its own dark ink, theirs the raised plane in the theme's lane
+	 * (--said-them), so the words sit up off the canvas and who said what
+	 * reads at a glance. */
 	--said-me: oklch(78.7% 0.128 163);
 	--said-me-ink: oklch(24% 0.044 165);
-	--said-them: oklch(22% 0.008 250);
 	/* A teammate's bubble when the person gave it a colour (decision-43): the
 	 * faces' hues but gold, a soft tint that keeps its words at 12:1. It sits
 	 * as near the phone's lift off the canvas as a sheet's quietest words
@@ -109,16 +76,10 @@
 	--glow-blue: oklch(62% 0.11 242);
 	--glow-violet: oklch(62% 0.11 285);
 	--glow-pink: oklch(62% 0.11 328);
-	/* An object a message carries (a table, code, a diagram) sits sunk into
-	 * its bubble as one sheet; its head, a callout and an inline code chip
-	 * take the lifted band. Alpha, so they read on grey and on every tint. */
-	--sheet: oklch(0% 0 0 / 0.24);
-	/* The sheet sunk into a bubble, a step below the bubble itself. */
-	--sheet-sunk: color-mix(in oklab, var(--sheet), oklch(0% 0 0) 18%);
+	/* A sheet's head, a callout and an inline code chip take the lifted band
+	 * on an object's sheet (--sheet). Alpha, so it reads on grey and on
+	 * every tint. */
 	--sheet-head: oklch(100% 0 0 / 0.025);
-	/* A command's output: a terminal, sunk below the well. Its words are
-	 * the explaining ink. */
-	--terminal: oklch(9% 0.004 250);
 	/* Code's colours on a sheet: keyword, string, number, function. A
 	 * comment is ink-3. */
 	--code-keyword: oklch(78% 0.1 300);
@@ -138,25 +99,10 @@
 	--danger-fill: oklch(72% 0.17 25 / 0.24);
 
 	/* A teammate's face: seven hues at one lightness and one chroma, so no
-	 * teammate is louder than another. Red is absent on purpose. */
+	 * teammate is louder than another. Red is absent on purpose. Its ink
+	 * (--face-ink) is the theme's. */
 	--face-l: 72%;
 	--face-c: 0.10;
-	--face-ink: oklch(17% 0.02 250);
-
-	/* ---------------------------------------------------------- elevation
-	 * Exactly one thing in the window rests on a shadow: the composer, which
-	 * floats over the conversation. A menu borrows the same shadow for the
-	 * moment it is open. Nothing else casts one. */
-	--shadow-float:
-		0 0 0 var(--hairline) oklch(100% 0 0 / 0.08),
-		0 1px 2px oklch(0% 0 0 / 0.3),
-		0 12px 32px -8px oklch(0% 0 0 / 0.55);
-	/* A card floating over a conversation that moves under it: tighter, so
-	 * repainting it as the conversation scrolls stays cheap. */
-	--shadow-glass:
-		0 0 0 var(--hairline) oklch(100% 0 0 / 0.08),
-		0 6px 16px -6px oklch(0% 0 0 / 0.5);
-	--scrim: oklch(0% 0 0 / 0.45);
 
 	/* ------------------------------------------------------------- radius
 	 * Concentric from the OS window inward: a pane is 10, a card in it is 8,
@@ -190,22 +136,147 @@
 	--dur-said: 1800ms;
 }
 
-/* Light re-values every name. The ladder inverts: the well is the darkest
- * thing and a pop surface is white, so depth still reads as lightness.
- * It applies when <html data-theme="light">, which theme.ts sets from the
- * person's choice in Settings, or from the system's when they chose System. */
+/* Light re-values every name. It applies when <html data-theme="light">,
+ * which theme.ts sets from the person's choice in Settings, or from the
+ * system's when they chose System. */
 :root[data-theme="light"] {
 	color-scheme: light;
 
+	--top-lit: 60%;
+	--top-light: inset 0 1px 0 oklch(100% 0 0 / var(--top-lit));
+	--top-light-in: inset 0 calc(1px - var(--hairline)) 0 oklch(100% 0 0 / var(--top-lit));
+
+	/* White on a grey track, lifted a little (--knob-shadow): a dark knob read as on. */
+	--knob: oklch(100% 0 0);
+
+	/* Deeper than the dark palette's mint, same hue: at 78.7% it washed out on
+	 * white. Decision-41 lets light take its own shade. */
+	--accent: oklch(70% 0.13 163);
+	--accent-hover: oklch(66% 0.13 163);
+	--on-accent: oklch(24% 0.044 165);
+	--accent-soft: oklch(70% 0.13 163 / 0.2);
+	/* Mint as a fill reads on white; as words it fades, so text goes deeper. */
+	--accent-ink: oklch(50% 0.1 165);
+	--said-me: oklch(70% 0.13 163);
+	--said-me-ink: oklch(24% 0.044 165);
+	--bubble-lime: oklch(93% 0.03 113);
+	--bubble-green: oklch(93% 0.03 156);
+	--bubble-teal: oklch(93% 0.03 199);
+	--bubble-blue: oklch(93% 0.03 242);
+	--bubble-violet: oklch(93% 0.03 285);
+	--bubble-pink: oklch(93% 0.03 328);
+	/* The head is lifted toward white. */
+	--sheet-head: oklch(100% 0 0 / 0.4);
+	--code-keyword: oklch(48% 0.15 300);
+	--code-string: oklch(47% 0.11 150);
+	--code-number: oklch(50% 0.11 60);
+	--code-function: oklch(47% 0.12 245);
+
+	--warn: oklch(64% 0.15 75);
+	/* Darker as words on a light card, so small text keeps its contrast. */
+	--warn-ink: oklch(50% 0.13 65);
+	--warn-soft: oklch(64% 0.15 75 / 0.16);
+	--danger: oklch(52% 0.19 27);
+	--hang-up: oklch(57% 0.21 27);
+	--danger-soft: oklch(55% 0.19 27 / 0.1);
+	--danger-fill: oklch(55% 0.19 27 / 0.24);
+
+	--face-l: 76%;
+	--face-c: 0.10;
+}
+
+/* ------------------------------------------------------------------ Themes
+ * A theme is the colour lane the surfaces and inks sit in, chosen on this
+ * computer in Settings › Appearance (theme.ts sets data-palette on <html>).
+ * It is apart from the mode and from the accent: each theme has a dark and
+ * a light palette, and the accent, amber, red, code's colours, faces,
+ * bubbles and glows are the mode's whichever theme is drawn.
+ *
+ * Slate is the designed theme and the base the others start from, so its
+ * blocks name every token a theme holds; the others re-value only what
+ * carries their hue, on Slate's lightness ladder, so contrast holds the
+ * same (tests/palette-contrast.test.ts). A theme's block also answers an
+ * element that names its own theme and mode, data-palette with data-theme:
+ * a preview square in Settings draws each half that way, in its own colours
+ * whatever the window's are. */
+
+/* Slate: cool slate at 250 with a trace of chroma, so green reads as a
+ * signal on the material rather than a part of it. */
+:root:not([data-theme="light"]),
+[data-theme="dark"] {
+	/* ------------------------------------------------------------- planes
+	 * Depth is lightness, not shadow. Five steps in one lane, so the window
+	 * reads as one material. Things that are further from you are darker;
+	 * the well is the floor. */
+	--well: oklch(12% 0.006 250); /* the window's ground: behind the rail, in the gaps */
+	--edge: oklch(30% 0.024 252); /* the window's own outline where the shell draws no frame */
+	--canvas: oklch(16% 0.006 250); /* a pane: the conversation, settings, the menu */
+	--raised: oklch(20% 0.007 250); /* a card, a step's output, a grouped list */
+	--pop: oklch(24% 0.008 250); /* what sits on top: a menu, the composer, a key you press */
+	--pressed: oklch(28% 0.008 250); /* a pop surface under the pointer or the finger */
+
+	/* ---------------------------------------------------------------- ink
+	 * Four voices. ink says it; ink-2 explains; ink-3 annotates; ink-4 is
+	 * furniture you only read when you look for it. */
+	--ink: oklch(95% 0.004 250);
+	--ink-2: oklch(78% 0.006 250);
+	--ink-3: oklch(62% 0.008 250);
+	--ink-4: oklch(46% 0.008 250);
+
+	/* Fills are alpha, so the same rule reads right on every plane. */
+	--fill-hover: oklch(100% 0 0 / 0.05);
+	--fill-active: oklch(100% 0 0 / 0.09);
+	--fill-press: oklch(100% 0 0 / 0.14); /* a soft key on a card, under the pointer */
+	--fill-selected: oklch(100% 0 0 / 0.08);
+	--fill-code: oklch(100% 0 0 / 0.05);
+
+	/* ---------------------------------------------------------- hairlines */
+	--line: oklch(100% 0 0 / 0.09);
+	--line-strong: oklch(100% 0 0 / 0.16);
+	/* The scrollbar's thumb: solid, so it reads as a handle over any content
+	 * it passes, and quieter than a reading until a hand is near. */
+	--thumb: oklch(34% 0.008 250);
+	--thumb-hover: oklch(46% 0.008 250);
+	--knob-shadow: none;
+
+	/* The other side's bubble, a step off the raised plane. */
+	--said-them: oklch(22% 0.008 250);
+	/* An object a message carries (a table, code, a diagram) sits sunk into
+	 * its bubble as one sheet. Alpha, so it reads on grey and on every tint. */
+	--sheet: oklch(0% 0 0 / 0.24);
+	/* The sheet sunk into a bubble, a step below the bubble itself. */
+	--sheet-sunk: color-mix(in oklab, var(--sheet), oklch(0% 0 0) 18%);
+	/* A command's output: a terminal, sunk below the well. Its words are
+	 * the explaining ink. */
+	--terminal: oklch(9% 0.004 250);
+	/* The initial on a teammate's face. */
+	--face-ink: oklch(17% 0.02 250);
+
+	/* ---------------------------------------------------------- elevation
+	 * Exactly one thing in the window rests on a shadow: the composer, which
+	 * floats over the conversation. A menu borrows the same shadow for the
+	 * moment it is open. Nothing else casts one. */
+	--shadow-float:
+		0 0 0 var(--hairline) oklch(100% 0 0 / 0.08),
+		0 1px 2px oklch(0% 0 0 / 0.3),
+		0 12px 32px -8px oklch(0% 0 0 / 0.55);
+	/* A card floating over a conversation that moves under it: tighter, so
+	 * repainting it as the conversation scrolls stays cheap. */
+	--shadow-glass:
+		0 0 0 var(--hairline) oklch(100% 0 0 / 0.08),
+		0 6px 16px -6px oklch(0% 0 0 / 0.5);
+	--scrim: oklch(0% 0 0 / 0.45);
+}
+/* The ladder inverts: the well is the darkest thing and a pop surface is
+ * white, so depth still reads as lightness. Light's fills, lines, sheets
+ * and shadows are the ink at an alpha, so they take the theme's hue. */
+[data-theme="light"] {
 	--well: oklch(92.5% 0.005 250);
 	--edge: oklch(72% 0.02 252);
 	--canvas: oklch(98.5% 0.003 250);
 	--raised: oklch(96.5% 0.004 250);
 	--pop: oklch(100% 0 0);
 	--pressed: oklch(95% 0.005 250);
-	--top-lit: 60%;
-	--top-light: inset 0 1px 0 oklch(100% 0 0 / var(--top-lit));
-	--top-light-in: inset 0 calc(1px - var(--hairline)) 0 oklch(100% 0 0 / var(--top-lit));
 
 	/* The ladder is set by contrast, not by eye: ink-3 holds 4.5:1 (WCAG AA)
 	 * on the well, the darkest plane its captions sit on, and ink-4 holds
@@ -228,48 +299,13 @@
 	--line-strong: oklch(20% 0.01 250 / 0.28);
 	--thumb: oklch(80% 0.008 250);
 	--thumb-hover: oklch(68% 0.008 250);
-	/* White on a grey track, lifted a little: a dark knob read as on. */
-	--knob: oklch(100% 0 0);
 	--knob-shadow: 0 1px 2px oklch(20% 0.01 250 / 0.3);
 
-	/* Deeper than the dark palette's mint, same hue: at 78.7% it washed out on
-	 * white. Decision-41 lets light take its own shade. */
-	--accent: oklch(70% 0.13 163);
-	--accent-hover: oklch(66% 0.13 163);
-	--on-accent: oklch(24% 0.044 165);
-	--accent-soft: oklch(70% 0.13 163 / 0.2);
-	/* Mint as a fill reads on white; as words it fades, so text goes deeper. */
-	--accent-ink: oklch(50% 0.1 165);
-	--said-me: oklch(70% 0.13 163);
-	--said-me-ink: oklch(24% 0.044 165);
 	--said-them: oklch(93.5% 0.005 250);
-	--bubble-lime: oklch(93% 0.03 113);
-	--bubble-green: oklch(93% 0.03 156);
-	--bubble-teal: oklch(93% 0.03 199);
-	--bubble-blue: oklch(93% 0.03 242);
-	--bubble-violet: oklch(93% 0.03 285);
-	--bubble-pink: oklch(93% 0.03 328);
-	/* Sunk is darker here too; the head is lifted toward white. */
+	/* Sunk is darker here too. */
 	--sheet: oklch(20% 0.01 250 / 0.05);
 	--sheet-sunk: oklch(20% 0.01 250 / 0.08);
-	--sheet-head: oklch(100% 0 0 / 0.4);
 	--terminal: oklch(95% 0.004 250);
-	--code-keyword: oklch(48% 0.15 300);
-	--code-string: oklch(47% 0.11 150);
-	--code-number: oklch(50% 0.11 60);
-	--code-function: oklch(47% 0.12 245);
-
-	--warn: oklch(64% 0.15 75);
-	/* Darker as words on a light card, so small text keeps its contrast. */
-	--warn-ink: oklch(50% 0.13 65);
-	--warn-soft: oklch(64% 0.15 75 / 0.16);
-	--danger: oklch(52% 0.19 27);
-	--hang-up: oklch(57% 0.21 27);
-	--danger-soft: oklch(55% 0.19 27 / 0.1);
-	--danger-fill: oklch(55% 0.19 27 / 0.24);
-
-	--face-l: 76%;
-	--face-c: 0.10;
 	--face-ink: oklch(22% 0.02 250);
 
 	--shadow-float:
@@ -280,6 +316,170 @@
 		0 0 0 var(--hairline) oklch(20% 0.01 250 / 0.1),
 		0 6px 16px -6px oklch(20% 0.01 250 / 0.2);
 	--scrim: oklch(20% 0.01 250 / 0.28);
+}
+
+/* Sand: warm paper and warm charcoal, at 75 to 90. Light's pop is paper,
+ * not pure white. */
+[data-palette="sand"]:not([data-theme="light"]) {
+	--well: oklch(12% 0.008 75);
+	--edge: oklch(30% 0.02 75);
+	--canvas: oklch(16% 0.009 75);
+	--raised: oklch(20% 0.01 78);
+	--pop: oklch(24% 0.011 80);
+	--pressed: oklch(28% 0.012 80);
+	--ink: oklch(95% 0.008 85);
+	--ink-2: oklch(78% 0.01 85);
+	--ink-3: oklch(62% 0.012 85);
+	--ink-4: oklch(46% 0.012 85);
+	--thumb: oklch(34% 0.011 80);
+	--thumb-hover: oklch(46% 0.012 85);
+	--said-them: oklch(22% 0.01 78);
+	--terminal: oklch(9% 0.006 75);
+	--face-ink: oklch(17% 0.02 60);
+}
+[data-palette="sand"][data-theme="light"] {
+	--well: oklch(92.5% 0.012 85);
+	--edge: oklch(72% 0.025 80);
+	--canvas: oklch(98.2% 0.008 90);
+	--raised: oklch(96.3% 0.01 88);
+	--pop: oklch(99.5% 0.004 90);
+	--pressed: oklch(95% 0.012 85);
+	--ink: oklch(20% 0.012 60);
+	--ink-2: oklch(38% 0.012 60);
+	--ink-3: oklch(45% 0.012 60);
+	--ink-4: oklch(53% 0.012 60);
+	--fill-hover: oklch(22% 0.012 60 / 0.06);
+	--fill-active: oklch(22% 0.012 60 / 0.1);
+	--fill-press: oklch(22% 0.012 60 / 0.15);
+	--fill-selected: oklch(22% 0.012 60 / 0.08);
+	--fill-code: oklch(22% 0.012 60 / 0.05);
+	--line: oklch(22% 0.012 60 / 0.16);
+	--line-strong: oklch(22% 0.012 60 / 0.28);
+	--thumb: oklch(80% 0.012 80);
+	--thumb-hover: oklch(68% 0.012 70);
+	--knob-shadow: 0 1px 2px oklch(22% 0.012 60 / 0.3);
+	--said-them: oklch(93.5% 0.012 85);
+	--sheet: oklch(22% 0.012 60 / 0.05);
+	--sheet-sunk: oklch(22% 0.012 60 / 0.08);
+	--terminal: oklch(95% 0.01 85);
+	--face-ink: oklch(22% 0.02 60);
+	--shadow-float:
+		0 0 0 var(--hairline) oklch(22% 0.012 60 / 0.1),
+		0 1px 2px oklch(22% 0.012 60 / 0.08),
+		0 12px 32px -8px oklch(22% 0.012 60 / 0.22);
+	--shadow-glass:
+		0 0 0 var(--hairline) oklch(22% 0.012 60 / 0.1),
+		0 6px 16px -6px oklch(22% 0.012 60 / 0.2);
+	--scrim: oklch(22% 0.012 60 / 0.28);
+}
+
+/* Midnight: deep navy at 265. Its dark planes stand a step deeper than
+ * Slate's and carry more chroma, so the blue reads as the material. */
+[data-palette="midnight"]:not([data-theme="light"]) {
+	--well: oklch(11% 0.022 265);
+	--edge: oklch(30% 0.04 265);
+	--canvas: oklch(15% 0.026 265);
+	--raised: oklch(19% 0.03 265);
+	--pop: oklch(23% 0.032 265);
+	--pressed: oklch(27% 0.034 265);
+	--ink: oklch(95% 0.008 265);
+	--ink-2: oklch(78% 0.014 265);
+	--ink-3: oklch(62% 0.018 265);
+	--ink-4: oklch(46% 0.02 265);
+	--thumb: oklch(34% 0.032 265);
+	--thumb-hover: oklch(46% 0.02 265);
+	--said-them: oklch(21% 0.031 265);
+	--terminal: oklch(8% 0.018 265);
+	--face-ink: oklch(17% 0.03 265);
+}
+[data-palette="midnight"][data-theme="light"] {
+	--well: oklch(92.5% 0.014 262);
+	--edge: oklch(72% 0.03 262);
+	--canvas: oklch(98.5% 0.006 262);
+	--raised: oklch(96.5% 0.01 262);
+	--pop: oklch(100% 0 0);
+	--pressed: oklch(95% 0.012 262);
+	--ink: oklch(20% 0.03 265);
+	--ink-2: oklch(38% 0.03 265);
+	--ink-3: oklch(45% 0.03 265);
+	--ink-4: oklch(53% 0.024 265);
+	--fill-hover: oklch(20% 0.03 265 / 0.06);
+	--fill-active: oklch(20% 0.03 265 / 0.1);
+	--fill-press: oklch(20% 0.03 265 / 0.15);
+	--fill-selected: oklch(20% 0.03 265 / 0.08);
+	--fill-code: oklch(20% 0.03 265 / 0.05);
+	--line: oklch(20% 0.03 265 / 0.16);
+	--line-strong: oklch(20% 0.03 265 / 0.28);
+	--thumb: oklch(80% 0.014 262);
+	--thumb-hover: oklch(68% 0.016 262);
+	--knob-shadow: 0 1px 2px oklch(20% 0.03 265 / 0.3);
+	--said-them: oklch(93.5% 0.014 262);
+	--sheet: oklch(20% 0.03 265 / 0.05);
+	--sheet-sunk: oklch(20% 0.03 265 / 0.08);
+	--terminal: oklch(95% 0.01 262);
+	--face-ink: oklch(22% 0.03 265);
+	--shadow-float:
+		0 0 0 var(--hairline) oklch(20% 0.03 265 / 0.1),
+		0 1px 2px oklch(20% 0.03 265 / 0.08),
+		0 12px 32px -8px oklch(20% 0.03 265 / 0.22);
+	--shadow-glass:
+		0 0 0 var(--hairline) oklch(20% 0.03 265 / 0.1),
+		0 6px 16px -6px oklch(20% 0.03 265 / 0.2);
+	--scrim: oklch(20% 0.03 265 / 0.28);
+}
+
+/* Plum: a dusk violet at 335, its chroma rising with each plane. */
+[data-palette="plum"]:not([data-theme="light"]) {
+	--well: oklch(12% 0.014 335);
+	--edge: oklch(30% 0.03 335);
+	--canvas: oklch(16% 0.015 335);
+	--raised: oklch(20% 0.017 335);
+	--pop: oklch(24% 0.018 335);
+	--pressed: oklch(28% 0.02 335);
+	--ink: oklch(95% 0.006 335);
+	--ink-2: oklch(78% 0.01 335);
+	--ink-3: oklch(62% 0.012 335);
+	--ink-4: oklch(46% 0.014 335);
+	--thumb: oklch(34% 0.018 335);
+	--thumb-hover: oklch(46% 0.014 335);
+	--said-them: oklch(22% 0.017 335);
+	--terminal: oklch(9% 0.01 335);
+	--face-ink: oklch(17% 0.02 335);
+}
+[data-palette="plum"][data-theme="light"] {
+	--well: oklch(92.5% 0.01 335);
+	--edge: oklch(72% 0.025 335);
+	--canvas: oklch(98.5% 0.005 335);
+	--raised: oklch(96.5% 0.008 335);
+	--pop: oklch(100% 0 0);
+	--pressed: oklch(95% 0.01 335);
+	--ink: oklch(20% 0.02 335);
+	--ink-2: oklch(38% 0.02 335);
+	--ink-3: oklch(45% 0.02 335);
+	--ink-4: oklch(53% 0.016 335);
+	--fill-hover: oklch(20% 0.02 335 / 0.06);
+	--fill-active: oklch(20% 0.02 335 / 0.1);
+	--fill-press: oklch(20% 0.02 335 / 0.15);
+	--fill-selected: oklch(20% 0.02 335 / 0.08);
+	--fill-code: oklch(20% 0.02 335 / 0.05);
+	--line: oklch(20% 0.02 335 / 0.16);
+	--line-strong: oklch(20% 0.02 335 / 0.28);
+	--thumb: oklch(80% 0.01 335);
+	--thumb-hover: oklch(68% 0.012 335);
+	--knob-shadow: 0 1px 2px oklch(20% 0.02 335 / 0.3);
+	--said-them: oklch(93.5% 0.01 335);
+	--sheet: oklch(20% 0.02 335 / 0.05);
+	--sheet-sunk: oklch(20% 0.02 335 / 0.08);
+	--terminal: oklch(95% 0.006 335);
+	--face-ink: oklch(22% 0.02 335);
+	--shadow-float:
+		0 0 0 var(--hairline) oklch(20% 0.02 335 / 0.1),
+		0 1px 2px oklch(20% 0.02 335 / 0.08),
+		0 12px 32px -8px oklch(20% 0.02 335 / 0.22);
+	--shadow-glass:
+		0 0 0 var(--hairline) oklch(20% 0.02 335 / 0.1),
+		0 6px 16px -6px oklch(20% 0.02 335 / 0.2);
+	--scrim: oklch(20% 0.02 335 / 0.28);
 }
 
 /* Accent presets (decision-42). Each re-values only the accent's shades, from

@@ -905,6 +905,94 @@
 		margin-right: -2px;
 	}
 
+	/* ---------------------------------------------------- the four themes
+	 * Settings › Appearance (Appearance.tsx): a square per theme, split on
+	 * its rising diagonal, the theme's dark canvas above and its light
+	 * canvas below, each with the accent's dot in its outer corner, and the
+	 * name under it. The dark half lies over the light one, cut by a
+	 * clip-path, so the two meet on one edge with nothing showing between.
+	 * The ring and its states are the colour keys' (.swatch): a hairline on
+	 * the square so a light half holds on a light page, and, two pixels out,
+	 * the chosen ring in ink-2, which the pointer shows in line-strong first.
+	 * The row gives the rings' room back at its end, so the last square
+	 * stands on the right edge. */
+	.set-palettes {
+		display: flex;
+		gap: 8px;
+		margin-right: -4px;
+	}
+	.set-palette {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 4px;
+		padding: 0;
+	}
+	.set-palette-ring {
+		display: block;
+		padding: 2px;
+		border: 2px solid transparent;
+		border-radius: calc(var(--radius-control) + 4px);
+		transition: border-color var(--dur-press) var(--ease-out);
+	}
+	.set-palette:hover > .set-palette-ring {
+		border-color: var(--line-strong);
+	}
+	.set-palette[data-on] > .set-palette-ring {
+		border-color: var(--ink-2);
+	}
+	/* The keyboard's place is the control's hover fill (index.css), here behind the square. */
+	:where(:root:not([data-input="pointer"])) .set-palette:focus-visible > .set-palette-ring {
+		background-color: var(--fill-hover);
+	}
+	.set-palette-square {
+		position: relative;
+		display: block;
+		width: 56px;
+		height: 56px;
+		overflow: hidden;
+		border-radius: var(--radius-control);
+	}
+	.set-palette-square::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border: var(--hairline) solid var(--line-strong);
+		border-radius: inherit;
+	}
+	.set-palette-half {
+		position: absolute;
+		inset: 0;
+		background: var(--canvas);
+	}
+	.set-palette-half[data-theme="dark"] {
+		clip-path: polygon(0 0, 100% 0, 0 100%);
+	}
+	.set-palette-half::before {
+		content: "";
+		position: absolute;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.set-palette-half[data-theme="dark"]::before {
+		top: 8px;
+		left: 8px;
+	}
+	.set-palette-half[data-theme="light"]::before {
+		right: 8px;
+		bottom: 8px;
+	}
+	.set-palette-name {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-2);
+	}
+	.set-palette[data-on] > .set-palette-name {
+		color: var(--ink);
+	}
+
 	/* --------------------------------------------------- a number in a row
 	 * Mono, tabular, in a hairline box as wide as it is; its unit after it
 	 * ends on the words' edge. */

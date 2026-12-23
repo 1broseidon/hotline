@@ -1,8 +1,9 @@
-import { type CSSProperties, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { type AgentRow, SETUP_DOCS } from "../agents";
 import { GOALS } from "../goals";
 import { CheckIcon } from "../icons";
 import { openLink } from "../native";
+import { onRadioKey } from "../ui/radioKeys";
 import { Scroll } from "../ui/Scroll";
 import { StripMark, StripMore } from "./AgentSwitcher";
 import { InfoTip, NOT_INSTALLED, Sheet } from "./SheetParts";
@@ -13,22 +14,6 @@ import { WizardMark } from "./TeammateForm";
  * as the Agent page's strip of circles, and what it helps with, as chips
  * over the goal's own words.
  */
-
-/**
- * Moves the choice along a row of radios with the arrows, as native radios
- * do: the next one is focused and chosen, round from either end.
- */
-function onRadioKey(event: KeyboardEvent<HTMLElement>): void {
-	const back = event.key === "ArrowLeft" || event.key === "ArrowUp";
-	if (!back && event.key !== "ArrowRight" && event.key !== "ArrowDown") return;
-	const radios = [...event.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")];
-	const from = radios.indexOf(event.target as HTMLElement);
-	if (from < 0) return;
-	event.preventDefault();
-	const next = radios[(from + (back ? -1 : 1) + radios.length) % radios.length];
-	next?.focus();
-	next?.click();
-}
 
 /**
  * Runs on: a circle per agent, the one chosen filled and ringed, one that

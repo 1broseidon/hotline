@@ -8521,6 +8521,15 @@
 	}
 }
 
+/* A theme picked in Settings is drawn at once: theme.ts holds every
+ * transition off while the new colours are worked out, so no key or ring
+ * fades into the theme after everything round it has arrived. */
+:root[data-repaint] *,
+:root[data-repaint] *::before,
+:root[data-repaint] *::after {
+	transition: none !important;
+}
+
 /* A row of the conversation is a box of its own: what is in it is laid out
  * and painted inside it, and nothing in it reaches the rows around it. Only
  * the rows near the view are in the page (Transcript.tsx), so a long chapter

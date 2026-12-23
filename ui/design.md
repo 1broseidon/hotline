@@ -349,9 +349,17 @@ so the eye learns it once:
 
 ## Theme
 
-Dark is the designed theme; light re-values the same names. One hue lane,
-cool slate at 250 with a trace of chroma, so green reads as a signal on
-the material rather than a part of it.
+Dark is the designed mode; light re-values the same names. The surfaces
+and inks sit in one hue lane, the theme, picked on each computer in
+Settings › Appearance from four curated ones, each with a dark and a light
+palette: Slate, the designed default, cool slate at 250 with a trace of
+chroma, so green reads as a signal on the material rather than a part of
+it; Sand, warm paper and warm charcoal at 75 to 90; Midnight, deep navy at
+265; and Plum, at 335. A theme changes hue and chroma only, on Slate's
+lightness ladder (Midnight's dark planes stand one step deeper), so every
+contrast below holds in all four (`tests/palette-contrast.test.ts`). The
+accent, amber, red, code's colours, faces, bubbles and the teammate's
+light are the mode's, whatever the theme. Mode is System, Light or Dark.
 
 Depth is lightness, five steps: well 12 · canvas 16 · raised 20 · pop 24 ·
 pressed 28. A raised or pop surface carries the top-light. Shadows are not
@@ -379,7 +387,7 @@ face, and none for a teammate set to the grey bubble. It is fainter than
 the phone's: 14% at the top centre, 6% part way, gone by 220px down and by
 the pane's side edges, so the small grey times hold 4.5:1 anywhere in it.
 It lies over the transcript and its scroll fade and under the band's keys
-and words. Dark theme only: light draws none. It is the one tint a surface
+and words. Dark mode only: light draws none. It is the one tint a surface
 takes; every other surface stays grey.
 
 ## Typography
@@ -679,6 +687,18 @@ there is one, and never in the row.
   or a shadow other than the float.
 
 ## Log
+
+- 2026-12-23 Four themes (feat/themes), as the owner asked for curated
+  themes: the surfaces and inks sit in one of four lanes, Slate (the
+  designed default, unchanged), Sand, Midnight and Plum, each with a dark
+  and a light palette. Settings › Appearance picks one from 56px squares
+  split on the rising diagonal, the theme's dark canvas above and its
+  light canvas below, the accent's dot in each, the name under it; the
+  old Theme control is now Mode (System, Light, Dark). A theme re-values
+  only the planes, the inks and what is made of them; tokens.css writes
+  each theme's blocks so a square's halves draw their own theme whatever
+  the window's, and a theme picked is drawn at once, with no colour
+  fading in after the rest.
 
 - 2026-12-20 The five transitions (feat/transitions): Motion now names
   the only five ways a control moves (the keys merge and split, hold to confirm,

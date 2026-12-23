@@ -667,18 +667,19 @@ function sized(svg: string): { svg: string; width: number; height: number } {
 }
 
 /**
- * The look actually on screen: the palette, which on "System" is the OS's and
- * can change while the window is open, and the room's accent.
+ * The look actually on screen: the mode, which on "System" is the OS's and
+ * can change while the window is open, this computer's theme and the room's
+ * accent.
  */
 function lookNow(): string {
-	const { theme, accent } = document.documentElement.dataset;
-	return `${theme === "light" ? "light" : "dark"} ${accent ?? ""}`;
+	const { theme, palette, accent } = document.documentElement.dataset;
+	return `${theme === "light" ? "light" : "dark"} ${palette ?? ""} ${accent ?? ""}`;
 }
 
 function useLook(): string {
 	return useSyncExternalStore((listener) => {
 		const observer = new MutationObserver(listener);
-		observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent"] });
+		observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette", "data-accent"] });
 		return () => observer.disconnect();
 	}, lookNow);
 }

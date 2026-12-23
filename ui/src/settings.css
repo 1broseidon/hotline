@@ -1870,7 +1870,8 @@
 		gap: 16px;
 		padding: 0 var(--set-pad) 8px;
 	}
-	.set-about + .set-group {
+	.set-about + .set-group,
+	.set-about + section {
 		margin-top: 28px;
 	}
 	.set-about-mark {

@@ -821,7 +821,12 @@ async fn a_yes_on_a_call_from_a_seat_the_space_does_not_hold_saves_no_name() {
 /// are now; nothing is dropped and nothing is offered again; and the room
 /// copy of the Space's settings is the Space's current value before the
 /// desk opens, not an older one from the file.
+// The restore here is made with the desk still open, as these tests need it
+// for what follows, and Windows will not swap a room whose files are open:
+// the restore is refused there before anything this test is about happens.
+// The desk itself makes a restore as it starts, with nothing open.
 #[tokio::test]
+#[cfg_attr(windows, ignore = "Windows will not swap a room whose files are open")]
 async fn an_offline_restore_rolls_back_no_snapshot_counter_or_record_and_offers_nothing_again() {
     let studio = booted(Harness::new().await).await;
     let mini = booted(Harness::new().await).await;
@@ -931,7 +936,12 @@ fn inbox_ids(root: &std::path::Path, persona: &str) -> Vec<String> {
 /// rebuild of that copy fails as it opens, removes nothing by the week:
 /// the item the Space keeps stays while the copy is not the Space's, and
 /// once a later try rebuilds it, only what the Space's year lets go goes.
+// The restore here is made with the desk still open, as these tests need it
+// for what follows, and Windows will not swap a room whose files are open:
+// the restore is refused there before anything this test is about happens.
+// The desk itself makes a restore as it starts, with nothing open.
 #[tokio::test]
+#[cfg_attr(windows, ignore = "Windows will not swap a room whose files are open")]
 async fn a_restore_whose_rebuild_fails_removes_nothing_until_the_copy_is_the_spaces() {
     use crate::remote::space_settings::{copy_ready, fail_follows};
     let studio = booted(Harness::new().await).await;

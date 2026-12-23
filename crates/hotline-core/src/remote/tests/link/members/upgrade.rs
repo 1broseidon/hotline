@@ -203,7 +203,9 @@ async fn a_desktop_goes_nowhere_until_its_own_person_says_yes() {
 /// paired, and on a Mac and on Windows only "Hotline desktop".
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_desktop_that_asked_goes_by_its_own_name_once_it_is_in() {
-    let host = crate::remote::desktop_name();
+    // As a record about the desk names it: plain, and cut where a long host
+    // name, such as a hosted runner's, is longer than a record carries.
+    let host = crate::linked::plain(&crate::remote::desktop_name(), 48);
     for (paired_as, asks_as, goes_by) in [
         ("Hotline on Laptop", "Laptop", "Laptop"),
         ("Hotline desktop", "Hotline desktop", host.as_str()),

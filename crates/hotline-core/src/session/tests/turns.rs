@@ -1004,10 +1004,12 @@ async fn a_restart_keeps_the_waiting_line_and_says_which_turn_it_cut_off() {
     assert_eq!(users, ["first", "second"]);
 }
 
-/// No tab opens on a screen nobody is looking at, and nothing but a web link
-/// is handed to the system's opener.
+/// A link the person asked for from their phone is not refused for where
+/// they wrote from: their ask is the permission. The browser named is one no
+/// computer has, so the call goes as far as choosing it and opens nothing.
+/// Nothing but a web link is ever handed to the system's opener.
 #[tokio::test]
-async fn a_link_opens_only_for_a_person_at_this_computer() {
+async fn a_link_asked_for_from_the_phone_opens_and_only_a_web_link_does() {
     let room = room("open-link", Fake::new(Scripted::new(Vec::new())));
     room.start("ada").await.unwrap();
     crate::wire::commands::PROMPT_CLIENT
@@ -1016,15 +1018,16 @@ async fn a_link_opens_only_for_a_person_at_this_computer() {
                 app: crate::contract::Client::Phone,
                 desk: None,
             },
-            room.prompt("ada", "open ketch.run", None, None),
+            room.prompt("ada", "put ketch.run up in Zorblax on the Mac", None, None),
         )
         .await
         .unwrap();
-    let away = room
-        .open_link("ada", "https://ketch.run", None)
+    let chosen = room
+        .open_link("ada", "https://ketch.run", Some("Zorblax Navigator"))
         .await
         .unwrap_err();
-    assert!(away.contains("not at this computer"), "{away}");
+    assert!(chosen.contains("Zorblax Navigator"), "{chosen}");
+    assert!(!chosen.contains("not at this computer"), "{chosen}");
     for refused in ["file:///etc/passwd", "javascript:alert(1)", "ketch.run", ""] {
         let refused = room.open_link("ada", refused, None).await.unwrap_err();
         assert!(refused.contains("http or https"), "{refused}");

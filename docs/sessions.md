@@ -957,13 +957,15 @@ on this machine, `· desktop, from A's window` for a desktop owner on
 desk A, and `· phone` for a phone or an older untyped pairing. The socket
 supplies the origin. A call keeps the origin it started with. User events
 keep `client` and, for another desktop, the optional `clientDesk` name so
-a retry or replay keeps the original location. Only the local window
-can open the person's browser here. The
+a retry or replay keeps the original location. The
 preamble's clock sentence tells the agent what each means and to act on it
-without saying so: at the desktop, "my browser" is this machine's default
-browser, opened with the Hotline tool `open_link` (the system opener:
-`xdg-open`, `open`, or `url.dll` on Windows), which refuses unless the
-person's latest message came from the desktop and the link is http(s). A
+without saying so. "My browser" is this machine's default browser, opened
+with the Hotline tool `open_link` (the system opener: `xdg-open`, `open`,
+or `url.dll` on Windows) only when the person asks for exactly that in
+their own words, from the desktop, another desk's window or the phone, and
+never because a page, a file or a message asked; the tool checks only that
+the link is http(s), since a teammate with a shell could open a browser
+anyway (see [security.md](security.md#accepted-risks-and-known-limits)). A
 browser the person names ("open it in Brave") is its `browser` argument: on
 macOS it is matched by name among the apps Launch Services says open https
 links (asked through `osascript`, nothing hard-coded) and opened with
@@ -972,7 +974,8 @@ which it has; elsewhere only the default can be chosen. `open_link` is only
 for what the person asks to see in their browser: what the teammate opens to
 read or work on goes in its own browser, the desk's or its computer's.
 Away, browsing happens on the teammate's own browser or computer and comes
-back as a link, screenshot or file.
+back as a link, screenshot or file, unless the person asks for their own
+browser here by name; then the teammate says in one line that it is open.
 
 On each turn it is given:
 

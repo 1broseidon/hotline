@@ -1647,8 +1647,9 @@ impl Room {
         Ok(())
     }
 
-    /// Opens a link in the person's browser, only while they are at the
-    /// desktop app: their last line in this thread came from it.
+    /// Opens a link in the person's browser, as [`Room::open_link`] does: on
+    /// their own ask, wherever they wrote from, and only a full http or https
+    /// link.
     pub(crate) async fn open_link_side(
         &self,
         side_id: &str,
@@ -1660,19 +1661,6 @@ impl Room {
             .filter(|link| matches!(link.scheme(), "http" | "https"))
             .ok_or("open_link needs a full http or https link.")?;
         self.live_side(side_id)?;
-        let here = self
-            .log
-            .load(&StreamId::of_thread(&self.work_thread(side_id)).expect("work has a stream"))
-            .iter()
-            .rev()
-            .find(|event| event["kind"] == "user")
-            .is_some_and(|event| {
-                event.get("client").and_then(Value::as_str) == Some("desktop")
-                    && event.get("clientDesk").is_none()
-            });
-        if !here {
-            return Err("The person is not at this computer, so nothing was opened. Put the link in your reply instead.".into());
-        }
         super::open_in_browser(link.as_str(), browser).await
     }
 

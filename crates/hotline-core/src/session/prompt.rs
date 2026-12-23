@@ -675,9 +675,10 @@ impl Room {
     }
 
     /// Opens a web link in the person's own browser on this computer, their
-    /// default or the one they named. Only while they are here: their last
-    /// message came from the desktop app, so a tab never opens on a screen
-    /// nobody is looking at.
+    /// default or the one they named. Where the person wrote from is not
+    /// checked: their own ask is the permission, from the desktop, another
+    /// desk's window or the phone, and the teammate is told to open one only
+    /// then. Only a full http or https link reaches the system's opener.
     pub async fn open_link(
         &self,
         persona_id: &str,
@@ -688,19 +689,7 @@ impl Room {
             .ok()
             .filter(|link| matches!(link.scheme(), "http" | "https"))
             .ok_or("open_link needs a full http or https link.")?;
-        let session = self.session(persona_id)?;
-        let here = self
-            .tape(&session.persona_id)
-            .iter()
-            .rev()
-            .find(|event| event["kind"] == "user" && event.get("scheduled").is_none())
-            .is_some_and(|event| {
-                event.get("client").and_then(Value::as_str) == Some("desktop")
-                    && event.get("clientDesk").is_none()
-            });
-        if !here {
-            return Err("The person is not at this computer, so nothing was opened. Put the link in your reply instead.".into());
-        }
+        self.session(persona_id)?;
         open_in_browser(link.as_str(), browser).await
     }
 

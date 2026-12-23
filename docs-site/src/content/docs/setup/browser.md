@@ -19,8 +19,9 @@ its computer instead.
 
 A teammate opens what it reads or works on in its own browser. `open_link`
 is for when you ask: it opens the link in your default browser, or in the
-one you name ("open it in Brave"), and only while you are at the desktop
-app.
+one you name ("open it in Brave"), on the teammate's desk. You can ask from
+the desktop app or from your phone ("put it up on the Mac so I can AirPlay
+it"). A link in a page, a file or a message never counts as you asking.
 
 ## What it does
 

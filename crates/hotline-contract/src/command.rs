@@ -1064,9 +1064,9 @@ pub enum Command {
     #[serde(rename = "agent.auth.cancel")]
     AgentAuthCancel { persona_id: String, id: String },
     /// Signs an agent in from its row in the switcher, with no teammate on
-    /// it (`driver/acp/signin.rs`). The desk's own seat and a paired
-    /// desktop's; only the agent's id crosses this wire, and the attempt is
-    /// the asking socket's.
+    /// it (`driver/acp/signin.rs`). The desk's own seat, a paired desktop's
+    /// and the owner's phone's; only the agent's id crosses this wire. The
+    /// attempt is the asking socket's, or the phone's on any of its sockets.
     #[serde(rename = "backend.auth.start")]
     BackendAuthStart {
         backend_id: String,
@@ -1076,8 +1076,8 @@ pub enum Command {
         cols: Option<u16>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rows: Option<u16>,
-        /// From a paired desktop: the login in the browser, not one by a
-        /// code, for an account that does not take codes.
+        /// From a person away from the desk: the login in the browser, not
+        /// one by a code, for an account that does not take codes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         without_code: Option<bool>,
     },

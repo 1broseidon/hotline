@@ -131,7 +131,7 @@ pub(super) async fn start(
         let result = tokio::select! {
             result = &mut work => result,
             () = attempt.cancel.cancelled() => Err("Sign-in cancelled.".into()),
-            () = attempt.owner.cancelled() => Err("Sign-in cancelled when the desktop disconnected.".into()),
+            () = attempt.owner.cancelled() => Err("Sign-in cancelled: the connection to it closed.".into()),
             () = revoke => Err("Sign-in stopped because this teammate was stopped or changed.".into()),
             () = tokio::time::sleep(std::time::Duration::from_secs(300)) => Err("Sign-in timed out. You can try again.".into()),
         };

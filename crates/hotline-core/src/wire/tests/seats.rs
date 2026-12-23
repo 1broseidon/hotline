@@ -246,6 +246,18 @@ async fn a_companion_may_not_move_a_teammate_to_another_agent() {
     assert!(!Seat::Phone.capabilities().contains(&"agentSwitch"));
     assert!(Seat::Owner.capabilities().contains(&"agentSwitch"));
     assert!(Seat::Desk.capabilities().contains(&"agentSwitch"));
+    // A phone offers Sign in only where the desk says it may.
+    for (seat, may) in [
+        (Seat::PhoneOwner, cfg!(unix)),
+        (Seat::Owner, false),
+        (Seat::Phone, false),
+    ] {
+        assert_eq!(
+            seat.capabilities().contains(&"agentSignIn"),
+            may,
+            "{seat:?}"
+        );
+    }
 
     ask(&mut socket, frame).await;
     let moved = answered(&mut socket, 2).await;
@@ -1030,7 +1042,7 @@ async fn auth_wire_allows_only_desktop_and_disconnect_revokes_its_owner() {
             response["error"]
                 .as_str()
                 .unwrap()
-                .contains("another desktop")
+                .contains("another connection")
         );
     }
     ask(&mut socket, json!({"id":20,"cmd":"agent.auth.poll","params":{"personaId":"ada","id":"fixture-attempt"}})).await;
@@ -1045,12 +1057,13 @@ async fn auth_wire_allows_only_desktop_and_disconnect_revokes_its_owner() {
     assert_eq!(log.load(&StreamId::Tape("ada".into())), [] as [Value; 0]);
 }
 
-/// An agent's sign-in from its row is the desk's own and a paired desktop's,
-/// who is said to be away. Every other seat is told to sign in there, no
-/// other socket can drive this one's attempt, and the attempt ends with the
-/// socket that started it.
+/// An agent's sign-in from its row is the desk's own, a paired desktop's and
+/// the owner's phone's, the last two said to be away. Every other seat is
+/// told to sign in there, and no other socket can drive this one's attempt.
+/// A desktop's ends with the socket that started it, and a phone's with its
+/// pairing.
 #[tokio::test]
-async fn an_agents_sign_in_is_a_desktops_and_ends_with_its_socket() {
+async fn an_agents_sign_in_is_an_owners_and_ends_with_its_socket_or_its_phone() {
     let quiet = Arc::new(Quiet::new());
     let (_root, log, port) = door_with("backend-auth-wire", quiet.clone());
     let room = crate::wire::Agents {
@@ -1098,7 +1111,7 @@ async fn an_agents_sign_in_is_a_desktops_and_ends_with_its_socket() {
             json!({"backendId":"codex-acp","id":"fixture-sign-in"}),
         ),
     ];
-    for seat in [Seat::Phone, Seat::PhoneOwner, Seat::Owner] {
+    for seat in [Seat::Phone, Seat::Owner] {
         for (cmd, params) in &commands {
             let frame = json!({"id":1,"cmd":cmd,"params":params});
             answer(&frame, seat, &room, &outbox, &mut HashMap::new(), None).await;
@@ -1109,8 +1122,62 @@ async fn an_agents_sign_in_is_a_desktops_and_ends_with_its_socket() {
     }
     assert!(
         quiet.backend_auth_owner.lock().unwrap().is_none(),
-        "no phone reached the sign-in"
+        "neither reached the sign-in"
     );
+    // The owner's phone: the socket it began on closes as it opens the page,
+    // and the next one it opens goes on with the same attempt.
+    let paired = Outbox {
+        backend_auth: Arc::default(),
+        cancel: tokio_util::sync::CancellationToken::new(),
+        ..outbox.clone()
+    };
+    let back = Outbox {
+        cancel: tokio_util::sync::CancellationToken::new(),
+        ..paired.clone()
+    };
+    for (index, (cmd, params)) in commands.iter().enumerate() {
+        let on = if index == 0 { &paired } else { &back };
+        let frame = json!({"id":1,"cmd":cmd,"params":params});
+        answer(
+            &frame,
+            Seat::PhoneOwner,
+            &room,
+            on,
+            &mut HashMap::new(),
+            None,
+        )
+        .await;
+        let response: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
+        assert_eq!(response["ok"], true, "{cmd}: {response}");
+        paired.cancel.cancel();
+    }
+    assert_eq!(
+        *quiet.backend_auth_from.lock().unwrap(),
+        Some(crate::wire::SigningFrom::Away { code: true })
+    );
+    let owner = quiet.backend_auth_owner.lock().unwrap().take().unwrap();
+    assert!(!owner.is_cancelled(), "it outlives the socket");
+    // The phone starting again ends the one it left running, whose cancel
+    // never arrived, so its own next try is not refused as already running.
+    let mut told = Vec::new();
+    for _ in 0..2 {
+        let frame = json!({"id":1,"cmd":commands[0].0,"params":commands[0].1});
+        answer(
+            &frame,
+            Seat::PhoneOwner,
+            &room,
+            &back,
+            &mut HashMap::new(),
+            None,
+        )
+        .await;
+        let response: Value = serde_json::from_str(&frames.recv().await.unwrap()).unwrap();
+        assert_eq!(response["ok"], true, "{response}");
+        told.push(quiet.backend_auth_cancels.load(Ordering::SeqCst));
+    }
+    assert_eq!(told[1], told[0] + 1, "the second ended the first");
+    paired.pairing_cancel.cancel();
+    assert!(owner.is_cancelled(), "and ends with the pairing");
     // A paired desktop's window signs an agent in as the desk's own does,
     // and the desk is told the person is not at it.
     for (cmd, params) in &commands {
@@ -1156,7 +1223,7 @@ async fn an_agents_sign_in_is_a_desktops_and_ends_with_its_socket() {
             response["error"]
                 .as_str()
                 .unwrap()
-                .contains("another desktop")
+                .contains("another connection")
         );
     }
     assert_eq!(

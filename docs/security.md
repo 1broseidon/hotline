@@ -3618,16 +3618,20 @@ directory, granted to it as one more read-only extra folder.
 A **Sign in** on an agent's row, in the switcher or on Settings › Agents,
 signs that agent in without moving any teammate onto it
 (`driver/acp/signin.rs`, `backend.auth.*`). On a desk on another computer its
-page opens in the browser of the computer the person is at.
+page opens in the browser of the computer or phone the person is at.
 
 - **Default:** nothing is signed in until the person presses Sign in on an
   agent that is signed out. It can fill an empty login, never replace one.
-- **Seat:** the desk's own seat and a paired desktop's (`Seat::DesktopOwner`),
-  by the pairing the person approved. Every phone, and an owner grant that
-  does not say what it is, is refused ("Sign in at the desk."). Poll, input,
-  return and cancel also need the socket that started it. A paired desktop
-  already makes whole-machine teammates on that desk and gives them shells,
-  so typing into the login's terminal reaches nothing new.
+- **Seat:** the desk's own seat, a paired desktop's (`Seat::DesktopOwner`)
+  and the owner's phone's (`Seat::PhoneOwner`), by the pairing the person
+  approved at this desk or, for a phone in the Space, by the Space's member
+  list. A companion, and an owner grant that does not say what it is, is
+  refused ("Sign in at the desk."). Poll, input, return and cancel also need
+  the socket that started it, or, for a phone, that phone's pairing
+  (`Remote::signing_in`, by device id): opening the page puts the app away and
+  closes its socket. A paired desktop and an owner's phone already make
+  whole-machine teammates on that desk and give them shells, so typing into
+  the login's terminal reaches nothing new.
 - **Process:** the agent's captured registry launch, in its empty look folder
   (`cache/acp-look/<id>`), in a process group of its own registered for the
   desk's exit. A terminal login's PTY is its own session and process group,
@@ -3659,14 +3663,15 @@ page opens in the browser of the computer the person is at.
   to have shown go to the asking window with its next poll, once; only an
   https page with a code is shown, and every other request is cancelled.
   Nothing listens and nothing comes back. A code approves whoever asked for
-  it, so the window shows one only for the agent's own page
-  (`CODE_PAGES` in `ui/src/agents.ts`). For any other page, an account with no
-  codes, or a person who chooses the other way, the login goes by the browser
-  as below; a code shown and then turned down ends the sign-in.
+  it, so the window and the phone show one only for the agent's own page
+  (`CODE_PAGES` in `ui/src/agents.ts`, and in the phone's
+  `src/agent-sign-in.ts`). For any other page, an account with no codes, or a
+  person who chooses the other way, the login goes by the browser as below; a
+  code shown and then turned down ends the sign-in.
 - **By a terminal, away from the desk:** an agent's terminal login goes
   before its own sign-in, which may need this computer's screen
   (`signin::chosen`). It is the private terminal of a sign-in at the desk,
-  its text and what is typed carried on the asking socket alone.
+  its text and what is typed carried on the asking client's socket alone.
 - **The page, away from the desk** (`signin/browser.rs`): the login is started
   with a browser of Hotline's, first on `PATH` as `xdg-open` and `open` and
   named by `BROWSER`, which opens nothing and writes the address in a folder
@@ -3681,8 +3686,14 @@ page opens in the browser of the computer the person is at.
   knows, each by its provider's site, host, port and path
   (`LoopbackReturn::asked_by_agent`: Codex and Claude Code). The desk writes
   the address, so without that list a compromised desk could have the person
-  approve another program's sign-in and be sent what it returned. Any other
-  agent's return, or one whose port is in use, is pasted by the person. The
+  approve another program's sign-in and be sent what it returned. An iPhone
+  does the same with the same list (`caughtReturn` in `src/agent-sign-in.ts`,
+  `modules/hotline-signin`), while the page is open over the app: on the
+  phone's own loopback alone, on a port it shares with no other app, for one
+  `GET` with that host, path and `state` and no `Origin` (`returnQuery`).
+  Any other
+  agent's return, one whose port is in use, or one on Android, is pasted by
+  the person. The
   desk takes a return only for the running attempt, only at the host, port and
   path that login asked for and with its `state`, once, and rebuilds it with
   `code`, `state`, `iss` and `error` alone.
@@ -3692,12 +3703,15 @@ page opens in the browser of the computer the person is at.
   code crosses the sealed wire once, is held only in memory, and is useless
   without the verifier, which stays in the agent.
 - **Network:** at the desk, no new listener and no new outbound call from
-  Hotline. Away from it, the app's one-return listener on the person's
-  loopback, and one `GET` from the desk to its own loopback, at the port the
+  Hotline. Away from it, the app's one-return listener on the loopback of the
+  person's computer or iPhone, and one `GET` from the desk to its own loopback, at the port the
   login named, through no proxy and following no redirect.
 - **Lifetime:** one attempt per agent; one asked for at the desk ends one
-  asked for elsewhere. Cancel, the owning socket closing, five
-  minutes, or the desk's exit end it and the agent's whole process group.
+  asked for elsewhere, and a client starting again ends its own. Cancel, the
+  owning socket closing (for a phone, its pairing ending), five minutes, or
+  the desk's exit end it and the agent's whole process group. Leaving it on a
+  phone sends Cancel; a phone with no connection just then, or closed by the
+  system, sends none, and the five minutes end it.
   Output nobody drained, the page's address and the return it waits for are
   cleared when the attempt ends, however it ended
   (it can hold a login address or code). Errors are fixed words, never the
@@ -3720,12 +3734,19 @@ page opens in the browser of the computer the person is at.
   login, any other address asks for none);
   `hotline-app` `signin_return::tests::an_agents_own_return_is_caught_at_its_own_path_on_both_loopbacks`;
   `ui/tests/agent-remote-sign-in.test.tsx` (a code only for the agent's own page);
-  `wire::tests::seats::an_agents_sign_in_is_a_desktops_and_ends_with_its_socket`
-  (refused to phones and a kindless owner, allowed to a paired desktop, who is
-  said to be away).
-- **Residual risk:** a compromised paired desktop can sign a signed-out agent
-  in to an account of its own, and that desk's teammates then talk to it. A
-  compromised desk can answer a sign-in with any https page, a real provider's
+  `wire::tests::seats::an_agents_sign_in_is_an_owners_and_ends_with_its_socket_or_its_phone`
+  (refused to a companion and a kindless owner, allowed to a paired desktop
+  and an owner's phone, both said to be away, and how long each one's lasts);
+  `remote::tests::kinds::an_agents_sign_in_is_its_phones_on_any_connection_and_no_other_phones`;
+  the phone's `tests/agent-sign-in.test.ts` (whose return is caught, what of
+  it is handed on, a code only for the agent's own page, https alone, leaving
+  ends it on the desk) and `modules/hotline-signin/tests/return-request.test.ts`
+  (the iPhone's rule for the request it takes, compiled on a Mac and given
+  every kind it must refuse, badly encoded ones among them). The listener
+  around it is checked by hand in the simulator.
+- **Residual risk:** a compromised paired desktop or owner's phone can sign a
+  signed-out agent in to an account of its own, and that desk's teammates then
+  talk to it. A compromised desk can answer a sign-in with any https page, a real provider's
   among them, and the person's browser opens it: the list of logins bounds
   what the app catches, not what it shows. A code the person approves signs
   in whichever computer asked for it, so a compromised desk can pass on one

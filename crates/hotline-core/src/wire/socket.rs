@@ -31,8 +31,9 @@ pub(super) struct Outbox {
     pub(super) max: usize,
     /// Attempts are private to the socket that started them, not bearer UUIDs.
     pub(super) auth_attempts: Arc<std::sync::Mutex<HashMap<String, String>>>,
-    /// The same for an agent's sign-in from the switcher, by backend id.
-    pub(super) backend_auth: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// The same for an agent's sign-in with no teammate on it, by backend
+    /// id; an owner's phone's are the phone's, on any of its sockets.
+    pub(super) backend_auth: crate::remote::SigningIn,
     /// Only this socket's latest invitation is cancelled on disconnect.
     pub(super) pairing: Arc<std::sync::Mutex<Option<String>>>,
     pub(super) uploads: Arc<std::sync::Mutex<files::Uploads>>,
@@ -240,7 +241,11 @@ where
             .map(crate::remote::Phone::pairing_cancel)
             .unwrap_or_default(),
         auth_attempts: Arc::default(),
-        backend_auth: Arc::default(),
+        backend_auth: phone
+            .as_ref()
+            .filter(|_| seat == Seat::PhoneOwner)
+            .map(crate::remote::Phone::signing_in)
+            .unwrap_or_default(),
         pairing: Arc::default(),
         uploads: Arc::default(),
         threads2: Arc::default(),
@@ -1047,7 +1052,7 @@ async fn answered_as(
                         .get(persona_id)
                         .is_some_and(|owned| owned == attempt_id);
                     if !owned || sender.cancel.is_cancelled() {
-                        Err("That sign-in belongs to another desktop connection.".into())
+                        Err("That sign-in belongs to another connection.".into())
                     } else {
                         match &command {
                             Command::AgentAuthPoll { .. } => room
@@ -1076,8 +1081,17 @@ async fn answered_as(
                         without_code,
                     },
                     _,
-                ) => room
-                    .backend_auth_start(
+                ) => {
+                    let mut mine = sender
+                        .backend_auth
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // Its own earlier one, which a phone closed before
+                    // cancelling left running, is not in its way.
+                    if let Some(was) = mine.remove(backend_id) {
+                        let _ = room.backend_auth_cancel(backend_id, &was);
+                    }
+                    room.backend_auth_start(
                         backend_id,
                         (*cols, *rows),
                         if seat == Seat::Desk {
@@ -1087,16 +1101,19 @@ async fn answered_as(
                                 code: *without_code != Some(true),
                             }
                         },
-                        sender.cancel.clone(),
+                        // A phone's socket closes as it opens the sign-in
+                        // page, so its attempt ends with its pairing.
+                        if seat == Seat::PhoneOwner {
+                            sender.pairing_cancel.clone()
+                        } else {
+                            sender.cancel.clone()
+                        },
                     )
                     .map(|id| {
-                        sender
-                            .backend_auth
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .insert(backend_id.clone(), id.clone());
+                        mine.insert(backend_id.clone(), id.clone());
                         json!({"id": id})
-                    }),
+                    })
+                }
                 (
                     Command::BackendAuthPoll {
                         backend_id,
@@ -1125,7 +1142,7 @@ async fn answered_as(
                         .get(backend_id)
                         .is_some_and(|owned| owned == attempt_id);
                     if !owned || sender.cancel.is_cancelled() {
-                        Err("That sign-in belongs to another desktop connection.".into())
+                        Err("That sign-in belongs to another connection.".into())
                     } else {
                         match &command {
                             Command::BackendAuthPoll { .. } => room

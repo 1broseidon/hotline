@@ -243,7 +243,7 @@ async fn supervise(
     let result = tokio::select! {
         result = &mut work => result,
         () = attempt.cancel.cancelled() => Err("Sign-in cancelled.".into()),
-        () = attempt.owner.cancelled() => Err("Sign-in cancelled when the desktop disconnected.".into()),
+        () = attempt.owner.cancelled() => Err("Sign-in cancelled: the connection to it closed.".into()),
         words = attempt.lost() => Err(words.into()),
         () = tokio::time::sleep(bound) => Err("Sign-in timed out. You can try again.".into()),
     };

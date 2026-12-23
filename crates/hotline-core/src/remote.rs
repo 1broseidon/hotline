@@ -297,6 +297,8 @@ pub struct Remote {
     sending: Mutex<HashMap<String, InFlight>>,
     /// Changes going now for phones, by phone and command digest, so a retry while one goes joins it.
     taken: Mutex<HashMap<String, tokio::sync::watch::Receiver<Option<Answer>>>>,
+    /// The agent sign-ins each owner's phone started, by phone.
+    signing_in: Mutex<HashMap<String, SigningIn>>,
     /// Bumped whenever Space membership or its signed snapshot changes.
     members_tx: tokio::sync::watch::Sender<u64>,
     /// The desk behind this Remote's wire, computer and link: absent on a
@@ -319,6 +321,8 @@ pub struct Remote {
     #[cfg(test)]
     link_dials: Mutex<Vec<&'static str>>,
 }
+/// The sign-ins a client started, each agent's latest by backend id.
+pub(crate) type SigningIn = Arc<Mutex<HashMap<String, String>>>;
 /// What a phone's prompt answers: `{"state":"accepted"}`, `{"state":"unknown"}`
 /// or why it was refused.
 type Answer = Result<Value, String>;
@@ -465,6 +469,16 @@ impl Phone {
                 token.cancel();
                 token
             })
+    }
+
+    /// The agent sign-ins this phone started, whichever of its connections
+    /// did: opening the sign-in page puts the app away and closes the one it
+    /// began on.
+    pub(crate) fn signing_in(&self) -> SigningIn {
+        lock(&self.remote.signing_in)
+            .entry(self.id.clone())
+            .or_default()
+            .clone()
     }
 
     pub(crate) fn endpoints(&self) -> Vec<String> {
@@ -844,6 +858,7 @@ impl Remote {
             lifecycle: AsyncMutex::new(()),
             prompts: AsyncMutex::new(()),
             sending: Mutex::default(),
+            signing_in: Mutex::default(),
             access: Mutex::default(),
             shares: link::Shares::default(),
             taken: Mutex::default(),

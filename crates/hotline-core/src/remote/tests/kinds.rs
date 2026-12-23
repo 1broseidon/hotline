@@ -370,6 +370,46 @@ async fn an_owner_phone_cannot_mint_a_grant_wider_than_its_own() {
     }
 }
 
+/// A phone that opened the sign-in page comes back on a new connection: the
+/// sign-in it started is still its own there, and no other phone's.
+#[tokio::test]
+async fn an_agents_sign_in_is_its_phones_on_any_connection_and_no_other_phones() {
+    let h = Harness::new().await;
+    let mut phones = Vec::new();
+    for _ in 0..2 {
+        let pairing = h
+            .remote
+            .pairing_as(DeviceRole::Owner, Some(PairKind::Phone))
+            .unwrap();
+        let (phone, _) = sealed::keypair().unwrap();
+        claim(&pairing, &phone, json!({})).await;
+        phones.push(phone);
+    }
+    let first = seated_with(&h, &phones[0]).await;
+    // Stands for one this phone started on that connection.
+    lock(&h.remote.signing_in)
+        .values()
+        .next()
+        .expect("a phone that connects has its sign-ins kept")
+        .lock()
+        .unwrap()
+        .insert("codex-acp".into(), "started".into());
+    drop(first);
+    for (phone, said) in [
+        (&phones[0], "That sign-in is no longer available."),
+        (&phones[1], "That sign-in belongs to another connection."),
+    ] {
+        let (mut socket, _) = seated_with(&h, phone).await;
+        send(
+            &mut socket,
+            json!({"id": 1, "cmd": "backend.auth.poll", "params": {"backendId": "codex-acp", "id": "started"}}),
+        )
+        .await;
+        let answered = read(&mut socket).await;
+        assert_eq!(answered["error"], said, "{answered}");
+    }
+}
+
 /// The desk's own invitation with no kind (`hotline pair --link`, `--json`)
 /// is still the one a window from before 0.53 pastes, and seats it with
 /// every command an owner had in 0.52 (task-606, version floor, review R1).

@@ -36,7 +36,7 @@ export function dfamMembers(now = Date.now()): SpaceMembersAnswer {
 		record("desk", "studio", yesterday + 60_000, { id: "powerhouse", key: KEYS.powerhouse, signKey: "ed-powerhouse", name: "Powerhouse", kind: "server" }),
 		record("device", "studio", yesterday + 120_000, { id: "iphone", key: KEYS.phone, name: "George's iPhone", kind: "phone" }),
 		record("desk", "studio", yesterday + 180_000, { id: "beastie", key: KEYS.beastie, signKey: "ed-beastie", name: "Beastie", kind: "desktop" }),
-		record("desk", "beastie", todayAt(1, 12, now), { id: "mini", key: KEYS.mini, signKey: "ed-mini", name: "Mini", kind: "desktop" }),
+		record("desk", "beastie", Math.min(todayAt(1, 12, now), now - 60_000), { id: "mini", key: KEYS.mini, signKey: "ed-mini", name: "Mini", kind: "desktop" }),
 	];
 	return {
 		space: DFAM,

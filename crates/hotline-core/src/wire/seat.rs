@@ -157,9 +157,9 @@ impl Seat {
             // desk: both are the desk's, or `hotline backup` on its computer.
             //
             // Signing an agent in runs that agent's own login: the desk's,
-            // and a paired desktop's, whose own browser opens the page. No
-            // phone catches the return, so an owner's phone is told to sign
-            // in at the desk, and so is a grant that may be one.
+            // a paired desktop's and the owner's phone's, whose own browser
+            // opens the page. A grant from before kinds is given nothing
+            // new, so it is told to sign in at the desk.
             //
             // The desk-only set is the desk's and a paired desktop's: a phone
             // that could make a desktop invitation could mint itself a
@@ -171,7 +171,9 @@ impl Seat {
             // nothing new: the owner's ruling, so no pairing loses anything
             // by the update (task-606, version floor).
             Seat::Owner => owner_command(command) && !new_in_053(command),
-            Seat::PhoneOwner => owner_command(command) && !desk_only(command),
+            Seat::PhoneOwner => {
+                (owner_command(command) || agent_sign_in(command)) && !desk_only(command)
+            }
             Seat::DesktopOwner => {
                 (owner_command(command) || agent_sign_in(command))
                     && !matches!(command, Command::MobilePushRegister { .. })
@@ -375,7 +377,7 @@ impl Seat {
     /// (the link commands of 0.52: linking over this seat and every switch
     /// of a link) where the seat has them, and `deskInvitations` (a desktop
     /// or desk invitation, its confirmation, linking by one) where it has
-    /// those.
+    /// those; and `agentSignIn` (`backend.auth.*`) for the owner's phone.
     pub(super) fn capabilities(self) -> Vec<&'static str> {
         let mut capabilities = PHONE_CAPABILITIES.to_vec();
         if self == Seat::Desk {
@@ -395,6 +397,10 @@ impl Seat {
             if self != Seat::Desk {
                 capabilities.push("deskArchive");
             }
+        }
+        // A desk on Windows runs no sign-in for a person away from it.
+        if self == Seat::PhoneOwner && cfg!(unix) {
+            capabilities.push("agentSignIn");
         }
         if matches!(self, Seat::Desk | Seat::DesktopOwner) {
             capabilities.push(DESK_INVITATIONS);
@@ -709,11 +715,12 @@ pub(super) fn desk_only(command: &Command) -> bool {
     ) || answers_desk_only_card(command)
 }
 
-/// What a phone is told when it asks to sign an agent in.
+/// What a companion, and a grant that does not say what it is, are told when
+/// they ask to sign an agent in.
 pub(super) const SIGN_IN_AT_THE_DESK: &str = "Sign in at the desk.";
 
 /// An agent's sign-in with no teammate on it (`driver/acp/signin.rs`), which
-/// the desk's own seat and a paired desktop's run.
+/// the desk's own seat, a paired desktop's and the owner's phone's run.
 fn agent_sign_in(command: &Command) -> bool {
     matches!(
         command,

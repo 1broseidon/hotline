@@ -5,6 +5,8 @@
 //! the token, the framing, the ordering of a subscription, and the roster
 //! view the core maintains out of the log.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::door::{AcceptAgain, accept_again};
 use super::phone::{effort_config, phone_event, snapshot_shaped};
 use super::seat::{PRIVATE_REASON, Seat};
@@ -100,6 +102,7 @@ struct Quiet {
     auth_owner: Mutex<Option<tokio_util::sync::CancellationToken>>,
     /// The socket token an agent's sign-in from the switcher was started under.
     backend_auth_owner: Mutex<Option<tokio_util::sync::CancellationToken>>,
+    backend_auth_cancels: AtomicUsize,
     /// Whether the last sign-in was asked for from another computer.
     backend_auth_from: Mutex<Option<crate::wire::SigningFrom>>,
     infos: broadcast::Sender<SessionInfo>,
@@ -131,6 +134,7 @@ impl Quiet {
             slow_read: None,
             auth_owner: Mutex::new(None),
             backend_auth_owner: Mutex::new(None),
+            backend_auth_cancels: AtomicUsize::new(0),
             backend_auth_from: Mutex::new(None),
             infos: broadcast::channel(16).0,
             deltas: broadcast::channel(16).0,
@@ -753,6 +757,7 @@ impl RoomHandle for Quiet {
     }
     fn backend_auth_cancel(&self, backend_id: &str, id: &str) -> Result<(), String> {
         assert_eq!((backend_id, id), ("codex-acp", "fixture-sign-in"));
+        self.backend_auth_cancels.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 

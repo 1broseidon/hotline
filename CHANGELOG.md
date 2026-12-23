@@ -40,7 +40,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - `hotline status` says who issued a server's supplied certificate and when it expires, and warns from two days before.
 - The Linux server installer offers Node.js when the desk has none, since Claude Code and Codex need Node.js 22 or later. It installs the system's package when that is new enough and otherwise names NodeSource's; `--node` and `--no-node` answer without a terminal.
 - Settings → Agents shows the agents on the desk or server you chose: which are signed in, their versions and updates, and which still need installing. The agent a new teammate starts with is set there too.
-- Sign in to Claude Code, Codex and other agents on a server or another desktop from your own computer. Codex shows a code to type on its page, and Antigravity a terminal with a link and a place to paste its code. For the others the page opens in your browser and the sign-in goes back to the desk by itself.
+- Sign in to Claude Code, Codex and other agents on a server or another desktop from your own computer or your phone. Codex shows a code to type on its page, and Antigravity a terminal with a link and a place to paste its code. For the others the page opens in your browser and the sign-in goes back to the desk by itself.
 
 ### Changed
 

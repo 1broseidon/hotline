@@ -3,7 +3,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { installDom } from "./dom";
 
-// Settings › Appearance: the four themes as squares and the mode beside them
+// Settings › Appearance: the four themes as cards and the mode under them
 // (Appearance.tsx), kept in this computer's storage by theme.ts.
 
 const observer = { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } };
@@ -41,9 +41,10 @@ const checked = () => radios().filter((one) => one.getAttribute("aria-checked") 
 const html = () => document.documentElement.dataset["palette"];
 const kept = () => localStorage.getItem("hotline.palette");
 
-test("one group of two rows: the four themes by name, then the mode", async () => {
+test("the four themes by name across the page, then the mode in its own group", async () => {
 	await open();
-	expect([...container.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Theme", "Mode"]);
+	expect([...container.querySelectorAll(".set-group")].map((one) => one.getAttribute("aria-label"))).toEqual(["Theme", "Mode"]);
+	expect([...container.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Mode"]);
 	expect(group()).not.toBeNull();
 	expect(radios().map((one) => one.textContent)).toEqual(["Slate", "Sand", "Midnight", "Plum"]);
 	expect(checked()).toEqual(["Slate"]);
@@ -53,7 +54,7 @@ test("one group of two rows: the four themes by name, then the mode", async () =
 	expect([...(mode?.querySelectorAll(".segment") ?? [])].map((one) => one.textContent)).toEqual(["System", "Light", "Dark"]);
 });
 
-test("each square draws its own theme's dark and light halves, whatever the window's theme is", async () => {
+test("each card draws its own theme's dark and light halves, whatever the window's theme is", async () => {
 	await open("plum");
 	for (const radio of radios()) {
 		const halves = [...radio.querySelectorAll<HTMLElement>(".set-palette-half")].map((one) => [one.dataset["palette"], one.dataset["theme"]]);

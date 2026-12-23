@@ -906,33 +906,38 @@
 	}
 
 	/* ---------------------------------------------------- the four themes
-	 * Settings › Appearance (Appearance.tsx): a square per theme, split on
-	 * its rising diagonal, the theme's dark canvas above and its light
-	 * canvas below, each with the accent's dot in its outer corner, and the
-	 * name under it. The dark half lies over the light one, cut by a
-	 * clip-path, so the two meet on one edge with nothing showing between.
-	 * The ring and its states are the colour keys' (.swatch): a hairline on
-	 * the square so a light half holds on a light page, and, two pixels out,
-	 * the chosen ring in ink-2, which the pointer shows in line-strong first.
-	 * The row gives the rings' room back at its end, so the last square
-	 * stands on the right edge. */
+	 * Settings › Appearance (Appearance.tsx): a card per theme across the
+	 * page's column, four in a line and two by two where the column is
+	 * narrow. A card is a small drawing of the window: the rail on the well
+	 * with its teammates, a pane with a word from each side and the
+	 * composer. It is drawn twice on the same lines, in the theme's light
+	 * palette and, over it, in its dark one cut on the rising diagonal by a
+	 * clip-path, so the window runs unbroken from dark to light with nothing
+	 * showing between. The ring and its states are the colour keys'
+	 * (.swatch): a hairline on the card so a light half holds on a light
+	 * page, and, two pixels out, the chosen ring in ink-2, which the pointer
+	 * shows in line-strong first. The line gives the rings' room back at
+	 * both ends, so the cards stand on the page's edges. */
 	.set-palettes {
-		display: flex;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
 		gap: 8px;
-		margin-right: -4px;
+		margin: 0 -4px;
 	}
 	.set-palette {
 		display: flex;
+		min-width: 0;
 		flex-direction: column;
-		align-items: center;
+		align-items: stretch;
 		gap: 4px;
 		padding: 0;
+		text-align: center;
 	}
 	.set-palette-ring {
 		display: block;
 		padding: 2px;
 		border: 2px solid transparent;
-		border-radius: calc(var(--radius-control) + 4px);
+		border-radius: calc(var(--radius-card) + 4px);
 		transition: border-color var(--dur-press) var(--ease-out);
 	}
 	.set-palette:hover > .set-palette-ring {
@@ -941,19 +946,18 @@
 	.set-palette[data-on] > .set-palette-ring {
 		border-color: var(--ink-2);
 	}
-	/* The keyboard's place is the control's hover fill (index.css), here behind the square. */
+	/* The keyboard's place is the control's hover fill (index.css), here behind the card. */
 	:where(:root:not([data-input="pointer"])) .set-palette:focus-visible > .set-palette-ring {
 		background-color: var(--fill-hover);
 	}
-	.set-palette-square {
+	.set-palette-card {
 		position: relative;
 		display: block;
-		width: 56px;
-		height: 56px;
+		aspect-ratio: 8 / 5;
 		overflow: hidden;
-		border-radius: var(--radius-control);
+		border-radius: var(--radius-card);
 	}
-	.set-palette-square::after {
+	.set-palette-card::after {
 		content: "";
 		position: absolute;
 		inset: 0;
@@ -963,26 +967,80 @@
 	.set-palette-half {
 		position: absolute;
 		inset: 0;
-		background: var(--canvas);
+		display: flex;
+		background: var(--well);
 	}
 	.set-palette-half[data-theme="dark"] {
 		clip-path: polygon(0 0, 100% 0, 0 100%);
 	}
-	.set-palette-half::before {
+	/* The rail: three teammates, a mark and a name each, the first at work. */
+	.set-palette-rail {
+		display: flex;
+		width: 28%;
+		flex-direction: column;
+		gap: 9%;
+		padding: 14% 0 0 7%;
+	}
+	.set-palette-rail > i {
+		display: flex;
+		align-items: center;
+		gap: 12%;
+	}
+	.set-palette-rail > i::before {
 		content: "";
-		position: absolute;
-		width: 8px;
-		height: 8px;
+		width: 22%;
+		aspect-ratio: 1;
 		border-radius: 50%;
+		background: var(--ink-4);
+	}
+	.set-palette-rail > i[data-on]::before {
 		background: var(--accent);
 	}
-	.set-palette-half[data-theme="dark"]::before {
-		top: 8px;
-		left: 8px;
+	.set-palette-rail > i::after {
+		content: "";
+		width: 46%;
+		height: 3px;
+		border-radius: 2px;
+		background: var(--ink-4);
 	}
-	.set-palette-half[data-theme="light"]::before {
-		right: 8px;
-		bottom: 8px;
+	.set-palette-rail > i[data-on]::after {
+		background: var(--ink-2);
+	}
+	/* The pane: theirs, yours, and the composer at its foot. */
+	.set-palette-pane {
+		position: relative;
+		flex: 1;
+		margin: 5% 4% 5% 0;
+		background: var(--canvas);
+		border-radius: var(--radius-chip);
+		box-shadow: 0 0 0 var(--hairline) var(--line);
+	}
+	.set-palette-pane > i {
+		position: absolute;
+		border-radius: var(--radius-control);
+	}
+	.set-palette-them {
+		top: 13%;
+		left: 8%;
+		width: 54%;
+		height: 17%;
+		background: var(--said-them);
+	}
+	.set-palette-me {
+		top: 38%;
+		right: 8%;
+		width: 40%;
+		height: 17%;
+		background: var(--said-me);
+	}
+	.set-palette-pane > .set-palette-composer {
+		right: 8%;
+		bottom: 10%;
+		left: 8%;
+		height: 18%;
+		background: var(--pop);
+		border-radius: 999px;
+		box-shadow: 0 0 0 var(--hairline) var(--line-strong);
 	}
 	.set-palette-name {
 		font-size: var(--text-sm);

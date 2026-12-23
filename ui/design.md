@@ -691,12 +691,15 @@ there is one, and never in the row.
 - 2026-12-23 Four themes (feat/themes), as the owner asked for curated
   themes: the surfaces and inks sit in one of four lanes, Slate (the
   designed default, unchanged), Sand, Midnight and Plum, each with a dark
-  and a light palette. Settings › Appearance picks one from 56px squares
-  split on the rising diagonal, the theme's dark canvas above and its
-  light canvas below, the accent's dot in each, the name under it; the
-  old Theme control is now Mode (System, Light, Dark). A theme re-values
+  and a light palette. Settings › Appearance picks one from four cards
+  across the page's column (two by two where it is narrow), each a small
+  drawing of the window, its rail, a pane, a word from each side and the
+  composer, split on the rising diagonal with the theme's dark palette
+  above and its light one below, the name under it; the old Theme
+  control is now Mode (System, Light, Dark), in its own group under the
+  cards. A theme re-values
   only the planes, the inks and what is made of them; tokens.css writes
-  each theme's blocks so a square's halves draw their own theme whatever
+  each theme's blocks so a card's halves draw their own theme whatever
   the window's, and a theme picked is drawn at once, with no colour
   fading in after the rest.
 

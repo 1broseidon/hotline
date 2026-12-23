@@ -210,6 +210,7 @@ impl Room {
             Some(Approves::PersonName(_)) => format!("{PERSON_NAME_CARD}{}", new_id()),
             Some(Approves::NewTeammate(_)) => format!("{NEW_TEAMMATE_CARD}{}", new_id()),
             Some(Approves::InboundSource(_)) => format!("{INBOUND_SOURCE_CARD}{}", new_id()),
+            Some(Approves::OpenLink { .. }) => format!("{OPEN_LINK_CARD}{}", new_id()),
             None => new_id(),
         };
         let work =
@@ -350,8 +351,18 @@ impl Room {
         if action_id.starts_with(INBOUND_SOURCE_CARD) {
             self.settle_inbound_source(action_id, status, expires_at)?;
         }
+        let opening = if action_id.starts_with(OPEN_LINK_CARD) {
+            self.settle_open_link(action_id, status, expires_at)?
+        } else {
+            None
+        };
         self.supersede_human(persona_id, action_id, status, note.clone());
-        self.deliver_answer(persona_id, action_id, &reason, status, note, home);
+        match opening {
+            Some(opening) => {
+                self.open_and_tell(persona_id, action_id, &reason, opening, note, home);
+            }
+            None => self.deliver_answer(persona_id, action_id, &reason, status, note, home),
+        }
         Ok(())
     }
 
@@ -659,6 +670,12 @@ pub(super) enum Approves {
     PersonName(String),
     NewTeammate(Box<Persona>),
     InboundSource(Box<crate::contract::InboundSource>),
+    /// A link to open in the person's browser on this desk, asked for while
+    /// they were away from it: their Yes opens it (`session/open_links.rs`).
+    OpenLink {
+        link: String,
+        browser: Option<String>,
+    },
 }
 
 /// Whether the person's typed words may answer this `human_action` card, as
@@ -687,3 +704,4 @@ const NEW_TEAMMATE_CARD: &str = "new-teammate:";
 /// A standing outside source's card: answered at the desk only
 /// (`wire/seat.rs`).
 pub(crate) const INBOUND_SOURCE_CARD: &str = "inbound-source:";
+const OPEN_LINK_CARD: &str = "open-link:";

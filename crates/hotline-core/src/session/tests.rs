@@ -31,6 +31,7 @@ mod chapters;
 mod chat;
 #[cfg(unix)]
 mod computer;
+mod open_links;
 mod plan;
 mod posting;
 mod preamble;

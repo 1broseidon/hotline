@@ -65,6 +65,7 @@ mod links;
 mod marks;
 pub(crate) mod narration;
 pub(crate) mod new_teammate;
+mod open_links;
 pub(crate) mod ownership;
 mod pacing;
 mod peers;

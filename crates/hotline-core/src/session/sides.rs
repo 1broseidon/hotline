@@ -96,7 +96,7 @@ pub(super) struct LiveSide {
     roster: Mutex<Option<crate::store::previews::live::Live>>,
     pub(super) id: String,
     pub(super) thread: ThreadId,
-    persona_id: String,
+    pub(super) persona_id: String,
     /// Empty until the person first says something in a thread that was
     /// opened without a task; that line names it.
     title: Mutex<String>,
@@ -1647,23 +1647,6 @@ impl Room {
         Ok(())
     }
 
-    /// Opens a link in the person's browser, as [`Room::open_link`] does: on
-    /// their own ask, wherever they wrote from, and only a full http or https
-    /// link.
-    pub(crate) async fn open_link_side(
-        &self,
-        side_id: &str,
-        link: &str,
-        browser: Option<&str>,
-    ) -> Result<String, String> {
-        let link = url::Url::parse(link.trim())
-            .ok()
-            .filter(|link| matches!(link.scheme(), "http" | "https"))
-            .ok_or("open_link needs a full http or https link.")?;
-        self.live_side(side_id)?;
-        super::open_in_browser(link.as_str(), browser).await
-    }
-
     /// Archives every thread this teammate has: its authority is gone, so
     /// their agents are. The person can continue them under what it has next.
     pub(super) fn drop_sides(&self, persona_id: &str) {
@@ -1699,7 +1682,7 @@ impl Room {
         }
     }
 
-    fn live_side(&self, side_id: &str) -> Result<Arc<LiveSide>, String> {
+    pub(super) fn live_side(&self, side_id: &str) -> Result<Arc<LiveSide>, String> {
         let side = self
             .sides
             .get(side_id)

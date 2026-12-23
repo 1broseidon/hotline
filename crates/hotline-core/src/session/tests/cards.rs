@@ -619,7 +619,7 @@ fn checkpoints(room: &Room, persona_id: &str) -> Vec<String> {
 }
 
 /// A pending `human_action` card's action id, once it has landed.
-async fn pending_human(room: &Room, persona_id: &str) -> String {
+pub(super) async fn pending_human(room: &Room, persona_id: &str) -> String {
     for _ in 0..200 {
         if let Some(id) = tape(room, persona_id).into_iter().find_map(|event| {
             (event["kind"] == "human_action" && event["status"] == "pending")
@@ -635,7 +635,7 @@ async fn pending_human(room: &Room, persona_id: &str) -> String {
 
 /// Waits for the `count`th delivery on a teammate's tape to have been heard
 /// and its turn to have ended.
-async fn heard_delivery(room: &Room, persona_id: &str, count: usize) -> Value {
+pub(super) async fn heard_delivery(room: &Room, persona_id: &str, count: usize) -> Value {
     let heard = || -> Option<Value> {
         let tape = tape(room, persona_id);
         let delivery = tape

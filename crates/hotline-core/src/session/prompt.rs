@@ -674,25 +674,6 @@ impl Room {
         Ok(())
     }
 
-    /// Opens a web link in the person's own browser on this computer, their
-    /// default or the one they named. Where the person wrote from is not
-    /// checked: their own ask is the permission, from the desktop, another
-    /// desk's window or the phone, and the teammate is told to open one only
-    /// then. Only a full http or https link reaches the system's opener.
-    pub async fn open_link(
-        &self,
-        persona_id: &str,
-        link: &str,
-        browser: Option<&str>,
-    ) -> Result<String, String> {
-        let link = url::Url::parse(link.trim())
-            .ok()
-            .filter(|link| matches!(link.scheme(), "http" | "https"))
-            .ok_or("open_link needs a full http or https link.")?;
-        self.session(persona_id)?;
-        open_in_browser(link.as_str(), browser).await
-    }
-
     /// Hands the driver a line: on the turn in flight if there is one, on a
     /// new turn if there is not.
     pub(super) fn dispatch(self: &Arc<Self>, session: Arc<Session>, wire: Wired) {

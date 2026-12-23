@@ -97,10 +97,10 @@ Answer from this guide in the chat's register: short, and only the part the pers
 ## Backups and updates
 
 - Settings → Backup saves one `.hotlinebackup` file of a desk: teammates, conversations, settings, skills, schedules and files. It is not encrypted and holds no keys or sign-ins. A restore replaces those and keeps the desk's keys. On a server: `hotline backup` and `hotline restore`.
-- Settings → Updates checks every six hours, shows the release notes, and the person chooses when to install. Track is Stable or Beta. A server follows Stable with `hotline update`, and takes a beta from the installer with `--track beta`.
+- Settings → About checks every six hours, shows the release notes, and the person chooses when to install. Track is Stable or Beta. A server follows Stable with `hotline update`, and takes a beta from the installer with `--track beta`.
 
 ## Where to point
 
 - The docs: https://hotline.dev/docs/. Useful pages: phone/pair/, phone/away/, server/install/, server/link/, server/relay/, setup/teammates/, setup/computer/, setup/schedules/, use/voice/, reference/backup/.
 - Install: `curl -fsSL https://hotline.dev/install | sh` on macOS and Linux, or `irm https://hotline.dev/install.ps1 | iex` in PowerShell.
-- What is new: the release notes in Settings → Updates, and https://github.com/1Broseidon/hotline/releases.
+- What is new: the release notes in Settings → About, and https://github.com/1Broseidon/hotline/releases.

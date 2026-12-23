@@ -76,7 +76,7 @@ somebody closed a window.
 ## Updating
 
 A packaged Hotline checks GitHub for a new version every six hours and offers it
-under **Settings → Updates**. See [Updates](/docs/setup/updates/).
+under **Settings → About**. See [Updates](/docs/setup/updates/).
 
 ## Next
 

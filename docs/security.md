@@ -4003,7 +4003,7 @@ and `agy_always_approve_restarts_in_both_directions`.
 ### Harness updates (task-341)
 
 - **Default:** nothing is installed or updated until the person presses
-  Update on a harness in Settings → Updates. A check only reads: each CLI's
+  Update on a harness in Settings → Agents. A check only reads: each CLI's
   `--version`, `npm view` or `brew info` for its newest version, the ACP
   registry's catalogue, and which releases are on disk
   (`driver::acp::updates`).
@@ -4055,7 +4055,7 @@ seat reaches it, only the main window's own commands.
   unreadable, over 1 kB or names anything but `stable` or `beta`, is on
   Stable. A build from before tracks reads Stable's address and has no
   setting.
-- **Grant source:** the person, with the Track row in Settings → Updates
+- **Grant source:** the person, with the Track row in Settings → About
   (`set_update_track`). The file holds the name of a track and nothing
   else: no address, no key, no version.
 - **What is accepted:** a manifest from one of two HTTPS addresses compiled

@@ -36,7 +36,7 @@ type ElementContent = Element["children"][number];
  * can draw is its source, as code.
  *
  * Only an agent's bubbles come through here, and a release's notes in
- * Settings › Updates. What you typed is shown as you typed it. A markdown
+ * Settings › About. What you typed is shown as you typed it. A markdown
  * file a teammate sent is a document, and opens as one (`MarkdownDocument`).
  */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {

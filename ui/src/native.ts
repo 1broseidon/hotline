@@ -398,7 +398,7 @@ export type UpdateStatus = {
 
 /**
  * A dev build never checks for updates, so `VITE_PREVIEW_UPDATE=0.35.1 make dev`
- * pretends that version is out: the rail's updates and Settings › Updates show
+ * pretends that version is out: the rail's updates and Settings › About show
  * it, with notes in the changelog's shape. Installing it fails, as it should.
  */
 export const PREVIEW_UPDATE = import.meta.env.DEV ? (import.meta.env["VITE_PREVIEW_UPDATE"] as string | undefined) : undefined;
@@ -408,7 +408,7 @@ const PREVIEW_NOTES = `### Added
 
 ### Fixed
 
-- Release notes in **Settings › Updates** read as formatted text, not markdown.
+- Release notes in **Settings › About** read as formatted text, not markdown.
 - An example fix with \`inline code\` and a [link](https://github.com/1broseidon/hotline/releases).
 `;
 

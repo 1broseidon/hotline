@@ -370,12 +370,12 @@ describe("the rail", () => {
 		replaceDesks([LOCAL]);
 		await draw(<SettingsRail section="about" onSection={(one) => opened.push(one)} onBack={() => {}} />);
 		// What is the Space's stands first (its desks, and General, which it keeps for every desk), then what this desk keeps, then the app.
-		expect(items().map((one) => one.querySelector("span")?.textContent)).toEqual(["Space", "General", "Agents", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound", "Appearance", "Updates", "Backup", "About"]);
+		expect(items().map((one) => one.querySelector("span")?.textContent)).toEqual(["Space", "General", "Agents", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound", "Appearance", "Backup", "About"]);
 		expect(items().every((one) => one.querySelector("svg") !== null)).toBe(true);
 		// The Space's pages stand first, the desk's are boxed under the desk key, and this computer's are under its word.
 		const groups = [...container.querySelectorAll<HTMLElement>(".set-rail-group")];
 		const pages = (group: HTMLElement | undefined) => [...(group?.querySelectorAll(".set-rail-item > span") ?? [])].map((one) => one.textContent);
-		expect(groups.map((one) => pages(one))).toEqual([["Space", "General"], ["Agents", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound"], ["Appearance", "Updates", "Backup", "About"]]);
+		expect(groups.map((one) => pages(one))).toEqual([["Space", "General"], ["Agents", "Providers", "Voice", "Tools", "Computers", "Skills", "Secrets", "Inbound"], ["Appearance", "Backup", "About"]]);
 		expect(groups[1]?.classList.contains("set-desk-box")).toBe(true);
 		expect(groups[1]?.firstElementChild?.classList.contains("set-desk-key")).toBe(true);
 		// Only this computer's group carries a label, the computer's word, and the group is named by it.

@@ -491,14 +491,6 @@ export const SkillsIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
-/* Updates: an arrow coming round to where it started. */
-export const UpdatesIcon = ({ className }: IconProps) => (
-	<Icon className={className}>
-		<path d="M13 8a5 5 0 1 1-1.46-3.54" />
-		<path d="M13 2.75v2.5h-2.5" />
-	</Icon>
-);
-
 /* A choice made in place: a pull-down's chevrons, one up and one down. */
 export const UpDownIcon = ({ className }: IconProps) => (
 	<Icon className={className}>

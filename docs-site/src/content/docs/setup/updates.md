@@ -3,11 +3,11 @@ title: Updates
 description: How Hotline checks for, downloads and installs a new version.
 ---
 
-**Settings → Updates** shows the installed version and the latest one Hotline
+**Settings → About** shows the installed version and the latest one Hotline
 knows about, with its release notes. A packaged Hotline checks GitHub every
 six hours while it runs; **Check now** asks straight away. When a new version
 is out, a small **Update available** card also appears in the window's
-bottom-right corner; **Update…** opens Settings → Updates, and closing the
+bottom-right corner; **Update…** opens Settings → About, and closing the
 card hides that version until a newer one arrives. You choose when to
 install.
 

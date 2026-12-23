@@ -438,14 +438,14 @@ pre-commit on each.
 
 ## Application updates
 
-Settings → Updates checks GitHub every six hours while a packaged Hotline is
+Settings → About checks GitHub every six hours while a packaged Hotline is
 running, with a first check after 20 seconds when due. **Check now** bypasses
 that interval. The last attempt and available version are stored in
 `<data dir>/updater.json`; restarting Hotline preserves the interval. A new
 installed version starts a fresh check. Failures keep the previous offer.
 Release notes are written for each version in `docs/releases/<version>.md`:
 a headline and a few plain highlights for the person using Hotline. They are
-what Settings → Updates and the update card offer, through the
+what Settings → About and the update card offer, through the
 conversation's markdown renderer, which never interprets HTML. The GitHub
 Release shows them over the version's `CHANGELOG.md` section, the full
 record, and a comparison with the previous tag (`scripts/release_notes.py`).
@@ -454,10 +454,10 @@ Hotline rechecks the trusted endpoint and requires the version the user reviewed
 
 A version found while the window is open also shows once as a card in the
 window's bottom-right corner (`ui/src/components/UpdateFloat.tsx`), whose
-**Update…** opens Settings → Updates. Closing it puts that version away
+**Update…** opens Settings → About. Closing it puts that version away
 (`hotline.updateDismissed` in the window's local storage) until a newer one
 is found. A dev build never checks, so `VITE_PREVIEW_UPDATE=0.35.1 make dev`
-pretends that version is out, for the card and Settings → Updates alike.
+pretends that version is out, for the card and Settings → About alike.
 
 **Update and restart** uses `tauri-plugin-updater` 2.11.0, following
 Prism's desktop updater. The plugin verifies the downloaded signature before
@@ -542,7 +542,7 @@ unsigned installer can still trigger Windows reputation warnings.
 
 ### Update tracks
 
-Settings → Updates has a **Track** row. **Stable**, the default, is offered
+Settings → About has a **Track** row. **Stable**, the default, is offered
 final releases. **Beta** is also offered the betas cut from a release branch
 before a final, `X.Y.Z-beta.N`. There is no nightly track.
 
@@ -697,7 +697,7 @@ first run must show:
 - [ ] `publish` and `beta-track` are skipped. No release, draft or tag was
       made, and `releases/latest` is unchanged.
 - [ ] On a Mac, the `.dmg` from the artifact installs, opens without a
-      Gatekeeper refusal, and shows `0.49.0-beta.1` in Settings → Updates
+      Gatekeeper refusal, and shows `0.49.0-beta.1` in Settings → About
       and in About; the Track row is there and set to Stable.
 - [ ] On Linux, if a machine is to hand: `sudo dpkg -i` of the deb over an
       installed `0.48.3` upgrades it, and `dpkg -l hotline` shows

@@ -18,7 +18,6 @@ import {
 	SparkleIcon,
 	ToolsIcon,
 	UpDownIcon,
-	UpdatesIcon,
 	VoiceIcon,
 } from "../icons";
 import { useRoomSettings } from "../room";
@@ -29,7 +28,6 @@ import { AboutSection } from "./About";
 import { SecretsSection } from "./Secrets";
 import { ShortcutsSection } from "./Shortcuts";
 import { SkillsSection } from "./Skills";
-import { UpdatesSection } from "./UpdatesSection";
 import { phoneRows } from "./Phones";
 import { useRemoteAccess } from "./remoteAccess";
 import { DesksSection } from "./DesksSection";
@@ -102,11 +100,12 @@ const DESK_PAGES: readonly RailPage[] = [
 
 /**
  * This computer's, whichever desk the box has chosen: how the window looks,
- * the app's updates, this computer's desk's backups, the app.
+ * this computer's desk's backups, and the app with its updates. "updates"
+ * is still a section id, for the menus and the rail's update key, and
+ * opens About.
  */
 const COMPUTER_PAGES: readonly RailPage[] = [
 	{ id: "appearance", title: "Appearance", glyph: EyeIcon },
-	{ id: "updates", title: "Updates", glyph: UpdatesIcon },
 	{ id: "backup", title: "Backup", glyph: BackupIcon },
 	{ id: "about", title: "About", glyph: InfoIcon },
 ];
@@ -164,7 +163,7 @@ export function SettingsRail({
 			type="button"
 			className="set-rail-item"
 			aria-label={one.id === "desks" ? `${spaceName}, ${count(total, "desk")}, ${count(phones, "phone")}` : undefined}
-			aria-current={(section === "remote" ? "desks" : section) === one.id ? "true" : undefined}
+			aria-current={(section === "remote" ? "desks" : section === "updates" ? "about" : section) === one.id ? "true" : undefined}
 			onClick={() => onSection(one.id)}
 		>
 			<one.glyph />
@@ -428,7 +427,7 @@ function SettingsDock({
 				className="settings-dock-version"
 				title={updateReady ? "Update ready" : "About Hotline"}
 				aria-label={version === "" ? "About Hotline" : `About Hotline, version ${version}`}
-				aria-current={section === "about" ? "true" : undefined}
+				aria-current={section === "about" || section === "updates" ? "true" : undefined}
 				onClick={() => onSection("about")}
 			>
 				{version === "" ? "About" : version}
@@ -596,16 +595,15 @@ function SettingsSection({
 		}
 		case "appearance":
 			return <AppearanceSection scope={scope} onBack={onBack} />;
-		case "updates":
-			return <UpdatesSection scope={scope} onBack={onBack} />;
 		case "shortcuts":
 			return (
 				<SettingsPage title="Keyboard shortcuts" onBack={onBack}>
 					<ShortcutsSection />
 				</SettingsPage>
 			);
+		case "updates":
 		case "about":
-			return <AboutSection onBack={onBack} />;
+			return <AboutSection scope={scope} onBack={onBack} />;
 		case "backup":
 			// This computer's desk's, whichever desk the rail has chosen; a browser has none to back up.
 			return <BackupSection remote={!backsUpHere(local)} deskName={deskTagName(here ?? undefined, names)} scope={scope} onBack={onBack} />;

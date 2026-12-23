@@ -48,7 +48,13 @@ export function noteLines(notes: string): string[] {
 	return chosen.map((line) => line.replace(/[*_`]/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\.$/, "").trim()).filter((line) => line !== "");
 }
 
-export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() => void) | undefined } = {}) {
+/**
+ * The app's own updates: the version installed, one that is ready, the
+ * track and the release notes. `embedded` is the group alone, as About
+ * holds it under the app's name; without it, the group on a page of its
+ * own.
+ */
+export function UpdatesSection({ scope, onBack, embedded = false }: { scope?: Scope; onBack?: (() => void) | undefined; embedded?: boolean } = {}) {
 	const [status, setStatus] = useState<UpdateStatus | null>(null);
 	const [error, setError] = useState<Refused | null>(null);
 	const [pending, setPending] = useState(false);
@@ -96,6 +102,65 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 
 	// This app's own updates are this computer's (the shell's updater); a
 	// desk's agents are updated on its Agents page.
+	const group = (
+		<section aria-label="Application updates">
+			<Group
+				title={embedded ? "Updates" : "App"}
+				where={scope?.computer}
+				action={
+					<TextKey disabled={!appCheckable} onClick={() => void run("Update check failed", checkUpdate)}>
+						{phase === "checking" ? "Checking…" : "Check now"}
+					</TextKey>
+				}
+			>
+				{available && (
+					<section className="set-callout set-update" aria-label={`Hotline ${available.version}`}>
+						<Row glyph={<Glyph state="on" label="Update ready" />} title={`Hotline ${available.version}`} detail={updateLine}>
+							{(downloading || waiting) && <TextKey onClick={() => void cancelUpdate().catch((error) => setError(refusal("Couldn't cancel", error)))}>Cancel</TextKey>}
+							{ready ? (
+								<PrimaryButton disabled={pending || !!status?.disabledReason} onClick={() => void run("Update failed", restartUpdate)}>
+									Restart
+								</PrimaryButton>
+							) : (
+								<PrimaryButton disabled={busy || !!status?.disabledReason} onClick={() => void run("Update failed", () => installUpdate(available.version))}>
+									{installing || waiting ? "Updating…" : downloading ? "Downloading…" : "Update"}
+								</PrimaryButton>
+							)}
+							{downloading && (
+								<span role="progressbar" aria-label="Update download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={status?.total ? Math.round(((status.downloaded ?? 0) / status.total) * 100) : undefined} className="set-progress">
+									<span style={{ width: status?.total ? `${((status.downloaded ?? 0) / status.total) * 100}%` : "30%" }} />
+								</span>
+							)}
+						</Row>
+						{notes.length > 0 && (
+							<ul className="set-notes" aria-label="Release notes">
+								{notes.map((line) => (
+									<li key={line} className="set-note" title={line}>
+										<span>{line}</span>
+									</li>
+								))}
+							</ul>
+						)}
+					</section>
+				)}
+				<Row title={`Hotline ${current}`} detail={available && phase !== "checking" && !status?.disabledReason ? "Installed now" : state} />
+				{status && (
+					<Row title="Track" detail={trackValue(status.track, status.current)}>
+						<Segmented
+							value={status.track}
+							choices={TRACKS}
+							label="Update track"
+							disabled={busy || !!status.disabledReason}
+							onChange={(track) => track !== status.track && void run("Couldn't change track", () => setUpdateTrack(track))}
+						/>
+					</Row>
+				)}
+				<OpenRow external title="Release notes" detail={available ? `What's new in ${available.version}` : "Every version, on GitHub"} onOpen={() => void openLink(notesUrl)} />
+				{problem && <Refusal {...problem} />}
+			</Group>
+		</section>
+	);
+	if (embedded) return group;
 	return (
 		<SettingsPage
 			title="Updates"
@@ -111,62 +176,7 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 			scope={scope?.computer}
 			onBack={onBack}
 		>
-			<section aria-label="Application updates">
-				<Group
-					title="App"
-					where={scope?.computer}
-					action={
-						<TextKey disabled={!appCheckable} onClick={() => void run("Update check failed", checkUpdate)}>
-							{phase === "checking" ? "Checking…" : "Check now"}
-						</TextKey>
-					}
-				>
-					{available && (
-						<section className="set-callout set-update" aria-label={`Hotline ${available.version}`}>
-							<Row glyph={<Glyph state="on" label="Update ready" />} title={`Hotline ${available.version}`} detail={updateLine}>
-								{(downloading || waiting) && <TextKey onClick={() => void cancelUpdate().catch((error) => setError(refusal("Couldn't cancel", error)))}>Cancel</TextKey>}
-								{ready ? (
-									<PrimaryButton disabled={pending || !!status?.disabledReason} onClick={() => void run("Update failed", restartUpdate)}>
-										Restart
-									</PrimaryButton>
-								) : (
-									<PrimaryButton disabled={busy || !!status?.disabledReason} onClick={() => void run("Update failed", () => installUpdate(available.version))}>
-										{installing || waiting ? "Updating…" : downloading ? "Downloading…" : "Update"}
-									</PrimaryButton>
-								)}
-								{downloading && (
-									<span role="progressbar" aria-label="Update download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={status?.total ? Math.round(((status.downloaded ?? 0) / status.total) * 100) : undefined} className="set-progress">
-										<span style={{ width: status?.total ? `${((status.downloaded ?? 0) / status.total) * 100}%` : "30%" }} />
-									</span>
-								)}
-							</Row>
-							{notes.length > 0 && (
-								<ul className="set-notes" aria-label="Release notes">
-									{notes.map((line) => (
-										<li key={line} className="set-note" title={line}>
-											<span>{line}</span>
-										</li>
-									))}
-								</ul>
-							)}
-						</section>
-					)}
-					<Row title={`Hotline ${current}`} detail={available && phase !== "checking" && !status?.disabledReason ? "Installed now" : state} />
-					{status && (
-						<Row title="Track" detail={trackValue(status.track, status.current)}>
-							<Segmented
-								value={status.track}
-								choices={TRACKS}
-								label="Update track"
-								disabled={busy || !!status.disabledReason}
-								onChange={(track) => track !== status.track && void run("Couldn't change track", () => setUpdateTrack(track))}
-							/>
-						</Row>
-					)}
-					<OpenRow external title="Release notes" detail={available ? `What's new in ${available.version}` : "Every version, on GitHub"} onOpen={() => void openLink(notesUrl)} />
-					{problem && <Refusal {...problem} />}
-				</Group>
-			</section>
+			{group}
 		</SettingsPage>
 	);
 }

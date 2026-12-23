@@ -1,9 +1,11 @@
-import { appVersion, dataDirectory, openLink, revealPath } from "../native";
+import { dataDirectory, openLink, revealPath } from "../native";
 import { HotlineMark } from "../ui/HotlineMark";
 import { ComputerWord } from "./settings/format";
 import { Group } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
-import { OpenRow, Row, TextKey, Value } from "./settings/Rows";
+import type { Scope } from "./settings/Group";
+import { OpenRow, Row, TextKey } from "./settings/Rows";
+import { UpdatesSection } from "./UpdatesSection";
 
 /** What Hotline is, in one line: a team of assistants, never a coding tool. */
 const WHAT = "A local-first room for your team of assistants.";
@@ -41,15 +43,15 @@ function homeShort(path: string): string {
 }
 
 /**
- * Who this window is, and where it keeps the room. The version and the
- * data directory are facts the shell injected, so they are this computer's
- * whichever desk the rail has chosen; a browser tab has neither.
+ * Who this window is, its updates, and where it keeps the room. The
+ * version, its updates and the data directory are this computer's,
+ * whichever desk the rail has chosen; a browser tab has no data directory.
+ * The version is said once, on the updates' own row.
  */
-export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } = {}) {
-	const version = appVersion();
+export function AboutSection({ scope, onBack }: { scope?: Scope; onBack?: (() => void) | undefined } = {}) {
 	const dir = dataDirectory();
 	return (
-		<SettingsPage title="About" onBack={onBack}>
+		<SettingsPage title="About" scope={scope?.computer} onBack={onBack}>
 			<div className="set-block set-about">
 				<HotlineMark className="set-about-mark" width={40} plain />
 				<div className="min-w-0">
@@ -57,20 +59,14 @@ export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } =
 					<p className="set-about-what">{WHAT}</p>
 				</div>
 			</div>
-			{(version !== "" || dir !== "") && (
+			<UpdatesSection embedded scope={scope} />
+			{dir !== "" && (
 				<Group title={ComputerWord()}>
-					{version !== "" && (
-						<Row title="Version">
-							<Value mono>{version}</Value>
-						</Row>
-					)}
-					{dir !== "" && (
-						<Row title="Data folder" detail={<span className="set-mono selectable">{homeShort(dir)}</span>} tip={dir}>
-							<TextKey tip="Show in Finder" onClick={() => void revealPath(dir)}>
-								Reveal
-							</TextKey>
-						</Row>
-					)}
+					<Row title="Data folder" detail={<span className="set-mono selectable">{homeShort(dir)}</span>} tip={dir}>
+						<TextKey tip="Show in Finder" onClick={() => void revealPath(dir)}>
+							Reveal
+						</TextKey>
+					</Row>
 				</Group>
 			)}
 			<Group title="Links">

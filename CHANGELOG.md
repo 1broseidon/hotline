@@ -41,15 +41,22 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - The Linux server installer offers Node.js when the desk has none, since Claude Code and Codex need Node.js 22 or later. It installs the system's package when that is new enough and otherwise names NodeSource's; `--node` and `--no-node` answer without a terminal.
 - Settings → Agents shows the agents on the desk or server you chose: which are signed in, their versions and updates, and which still need installing. The agent a new teammate starts with is set there too.
 - Sign in to Claude Code, Codex and other agents on a server or another desktop from your own computer or your phone. Codex shows a code to type on its page, and Antigravity a terminal with a link and a place to paste its code. For the others the page opens in your browser and the sign-in goes back to the desk by itself.
+- Everything waiting on you is one Needs you list on every desk and phone. A card offers Allow for with a time you pick, Always or Deny.
+- Settings → General keeps the Space's name, your name, the accent and the conversation rules for every desk in the Space.
+- A draft a teammate writes for you to copy out shows on its own sheet with Copy, folding when long. A card of figures is drawn as a card.
 - Settings → Appearance offers four themes, Slate, Sand, Midnight and Plum, each with a light and a dark palette. Mode chooses System, Light or Dark.
 
 ### Changed
 
+- A teammate opens a link in your browser on its desk when you ask for that from your phone or another desk, after you tap Yes on a card that names the site, the browser and the desk. Before, it refused unless you were at that computer.
 - Check Allow cross-desk communications after upgrading. One Space switch replaces individual pauses. Earlier MCP shares require sharing again on updated desks.
 - Desk invitations replace nearby discovery. Move selected teammates between desks in place of the earlier Move Home action.
 - A 0.53 desktop requires 0.53 or later to open or link another desk. Teammate links from before Spaces are made again when both desks are in your Space, and what teammates may do across them is asked about again. A teammate-only link does not grant owner access.
 - Either end can reconnect a teammate link. Add a desk now opens inside Settings → Space & Devices.
 - Space & Devices lists each desk and phone once. Connection and Tools hold network and sharing settings.
+- Settings is ordered by whose each page is: the Space at the head, the chosen desk's pages under the desk switch, and this computer's own pages (Appearance, Updates, Backup, About) labelled as its own.
+- Picking another agent while a teammate works stops the run as Stop does and moves the teammate at once.
+- Updates are on Settings → About, with the version, the track and the release notes. The Updates page is gone.
 - A screen capture is kept as a file beside its conversation and shown as a small picture that loads whole when pressed.
 - A removed teammate's conversation, side threads, runs and search results are refused to every desk and phone. Its conversation, files and captures stay on disk and in backups, and the question before removing says so.
 - The desk's windows never leave their own page and open no windows of their own. Links still open in your browser.
@@ -57,6 +64,10 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Fixed
 
+- Five messages that sent you to Settings → Devices now name Settings → Space.
+- Stop ends an agent that has not ended its turn within five seconds and starts the teammate again in the same conversation.
+- Hotline no longer waits on a crowded temporary folder before it quits.
+- When a desk does not let teammates from other desks work there, the teammate now points you to Settings › Space, on that desk's row. Before, it named a Devices page that no longer exists.
 - Claude Code that is signed out says so and offers Sign in. Before, it looked ready and refused the first message.
 - A question a teammate's helper asks stays up until you answer it or ten minutes pass. Before, one asked after the teammate had replied never showed, and one already up went away when the teammate's turn ended or you sent a message.
 - A phone or another desktop no longer takes a desk for gone while the desk is busy with something slow, and Allow or Deny goes through at once whatever else is being done for that teammate.

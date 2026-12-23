@@ -79,11 +79,13 @@ fn only_standard_streams(command: &mut std::process::Command) {
 /// call. False on a kernel older than Linux 5.11, which has no such call.
 #[cfg(target_os = "linux")]
 fn mark_listed() -> bool {
+    // The first descriptor past standard error, as the unsigned int the call reads.
+    const FIRST: libc::c_uint = 3;
     // SAFETY: the call takes numbers alone.
     unsafe {
         libc::syscall(
             libc::SYS_close_range,
-            3 as libc::c_uint,
+            FIRST,
             libc::c_uint::MAX,
             libc::CLOSE_RANGE_CLOEXEC,
         ) == 0

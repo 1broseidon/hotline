@@ -19,7 +19,7 @@ fn enabled(root: &Path) -> Result<bool, String> {
 pub(crate) fn admit_teammate(root: &Path) -> Result<std::sync::MutexGuard<'static, ()>, String> {
     let guard = crate::members::hold_updates();
     if !enabled(root)? {
-        return Err("Turn on Teammates for this desk in Settings → Devices first.".into());
+        return Err("Turn on Teammates for this desk in Settings → Space first.".into());
     }
     Ok(guard)
 }

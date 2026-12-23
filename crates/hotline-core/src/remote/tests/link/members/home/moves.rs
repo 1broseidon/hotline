@@ -981,7 +981,7 @@ async fn a_review_holds_its_teammates_own_work_until_it_starts_ends_or_the_desk_
 /// or onward move, and neither does any teammate beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_move_proof_is_checked_once_and_one_that_fails_closes_the_whole_desk() {
-    const CLOSED: &str = "Teammates are moving. Finish the move in Settings → Devices.";
+    const CLOSED: &str = "Teammates are moving. Finish the move in Settings → Space.";
     let (a, b, _, _, _) = super::super::fixture::pair().await;
     history(&a);
     let plan = review(&a, &a, &b, "ada").await;

@@ -881,7 +881,7 @@ impl Host {
     fn forget(&self, desk_id: &str, key: &str) -> Result<(), String> {
         if self.is_space_member(desk_id, key) {
             return Err(
-                "This desk is part of your Space. Remove it from the Space in Settings → Devices instead."
+                "This desk is part of your Space. Remove it from the Space in Settings → Space instead."
                     .into(),
             );
         }
